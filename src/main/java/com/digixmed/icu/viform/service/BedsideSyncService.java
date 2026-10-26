@@ -86,9 +86,10 @@ public class BedsideSyncService {
     private static final SyncType ST_SKIN_CARE = new SyncType("SKIN_CARE",
             Arrays.asList("param_眼部", "param_口腔", "param_耳部", "param_鼻部"), false);
 
-    /** 伤口护理：皮肤/水肿/敷料/压疮/皮瓣/造口 8 项（源参数名含 Q8H/QD 频次后缀，展示时去掉） */
+    /** 伤口护理：敷料/压疮/皮瓣/造口 6 项（源参数名含 Q8H/QD 频次后缀，展示时去掉）
+     *  <p>param_skin_pingGu（皮肤）、param_水肿部位（水肿部位）已于 2026-10 废弃，不再同步</p> */
     private static final SyncType ST_WOUND_CARE = new SyncType("WOUND_CARE",
-            Arrays.asList("param_skin_pingGu", "param_水肿部位", "param_伤口敷料",
+            Arrays.asList("param_伤口敷料",
                     "param_压疮换药", "param_皮瓣颜色", "param_皮瓣温度",
                     "param_皮瓣质地", "param_造口"), false);
 
@@ -136,11 +137,10 @@ public class BedsideSyncService {
         SKIN_CARE_CODE_NAME.put("param_鼻部", "鼻部");
     }
 
-    /** 伤口护理：展示名不带源参数的 Q8H/QD 频次后缀 */
+    /** 伤口护理：展示名不带源参数的 Q8H/QD 频次后缀
+     *  <p>param_skin_pingGu（皮肤）、param_水肿部位（水肿部位）已于 2026-10 废弃，不再同步</p> */
     private static final Map<String, String> WOUND_CARE_CODE_NAME = new LinkedHashMap<>();
     static {
-        WOUND_CARE_CODE_NAME.put("param_skin_pingGu", "皮肤");
-        WOUND_CARE_CODE_NAME.put("param_水肿部位", "水肿部位");
         WOUND_CARE_CODE_NAME.put("param_伤口敷料", "伤口敷料");
         WOUND_CARE_CODE_NAME.put("param_压疮换药", "压疮换药");
         WOUND_CARE_CODE_NAME.put("param_皮瓣颜色", "皮瓣颜色");
