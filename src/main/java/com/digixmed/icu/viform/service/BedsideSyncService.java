@@ -141,8 +141,8 @@ public class BedsideSyncService {
      *  <p>param_skin_pingGu（皮肤）、param_水肿部位（水肿部位）已于 2026-10 废弃，不再同步</p> */
     private static final Map<String, String> WOUND_CARE_CODE_NAME = new LinkedHashMap<>();
     static {
-        WOUND_CARE_CODE_NAME.put("param_伤口敷料", "伤口敷料");
-        WOUND_CARE_CODE_NAME.put("param_压疮换药", "压疮换药");
+        WOUND_CARE_CODE_NAME.put("param_伤口敷料", "手术伤口敷料");
+        WOUND_CARE_CODE_NAME.put("param_压疮换药", "手术伤口换药");
         WOUND_CARE_CODE_NAME.put("param_皮瓣颜色", "皮瓣颜色");
         WOUND_CARE_CODE_NAME.put("param_皮瓣温度", "皮瓣温度");
         WOUND_CARE_CODE_NAME.put("param_皮瓣质地", "皮瓣质地");
