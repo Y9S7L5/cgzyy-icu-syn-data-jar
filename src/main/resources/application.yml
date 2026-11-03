@@ -37,11 +37,12 @@ sync:
   edit-user: 6a1f9f01e467916d244bbdaa   # 系统写入账号
   groups:
     - name: temperature-nibp
-      description: 体温部位、NIBP部位
+      description: 体温部位、NIBP部位、IBP部位
       times: ["02:00","06:00","10:00","14:00","18:00","22:00"]
       codes:
         - param_tiWenBuWei
         - param_NIBP部位
+        - param_ibp部位
 
     - name: intubation-airway
       description: 插管方式/查管长度/床头抬高
