@@ -77,9 +77,9 @@ public class BedsideSyncService {
         }
     }
 
-    /** 评估评分：5个评分项 */
+    /** 评估评分：4个评分项（param_镇静唤醒 已于 2026-11 废弃，不再同步） */
     private static final SyncType ST_ASSESSMENT = new SyncType("ASSESSMENT_SCORE",
-            Arrays.asList("param_score_gcs_obs", "param_镇静唤醒", "param_tengTong_score",
+            Arrays.asList("param_score_gcs_obs", "param_tengTong_score",
                     "param_score_rass_obs", "param_delirium_score"), false);
 
     /** 皮肤护理：4个部位 */
@@ -123,7 +123,6 @@ public class BedsideSyncService {
     private static final Map<String, String> ASSESSMENT_CODE_NAME = new LinkedHashMap<>();
     static {
         ASSESSMENT_CODE_NAME.put("param_score_gcs_obs", "GCS评分");
-        ASSESSMENT_CODE_NAME.put("param_镇静唤醒", "镇静唤醒");
         ASSESSMENT_CODE_NAME.put("param_tengTong_score", "疼痛评分");
         ASSESSMENT_CODE_NAME.put("param_score_rass_obs", "镇静评分");
         ASSESSMENT_CODE_NAME.put("param_delirium_score", "谵妄评分");
