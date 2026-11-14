@@ -8,6 +8,7 @@ import com.digixmed.icu.viform.service.BloodSugarPullSyncService;
 import com.digixmed.icu.viform.service.OrderSyncService;
 import com.digixmed.icu.viform.service.ParamTimedSyncService;
 import com.digixmed.icu.viform.service.FirstAdmissionAssessmentSyncService;
+import com.digixmed.icu.viform.service.IbpPositionSyncService;
 import com.digixmed.icu.viform.service.OtherSkinAssessSyncService;
 import com.digixmed.icu.viform.service.SourceDrivenSyncService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -45,6 +46,7 @@ public class SynDataController {
     private final FirstAdmissionAssessmentSyncService firstAdmissionAssessmentSyncService;
     private final OtherSkinAssessSyncService otherSkinAssessSyncService;
     private final BloodSugarPullSyncService bloodSugarPullSyncService;
+    private final IbpPositionSyncService ibpPositionSyncService;
     private final SyncGroupsProperties syncGroupsProperties;
     private final OrderSyncProperties orderSyncProperties;
 
@@ -151,6 +153,21 @@ public class SynDataController {
         return Map.of("message", "手动触发完成", "triggered", triggered, "elapsedMs", elapsed);
     }
 
+    @Operation(summary = "IBP部位 前推补写同步",
+            description = "只针对 param_ibp部位：时点后5分钟开始回传（02:05/06:05/10:05/14:05/18:05/22:05），"
+                    + "且要求对应时点的 param_ibp_s 有有效数据才同步。"
+                    + "补偿任务每3分钟自动扫描回溯窗口（默认24h），此接口为手动触发同样逻辑，"
+                    + "param_ibp_s 迟到录入的自动补偿回填。")
+    @PostMapping("/ibp-position-sync")
+    public Map<String, Object> ibpPositionSync() {
+        log.info("[API] POST /syn/ibp-position-sync - 手动触发 IBP部位 同步");
+        long start = System.currentTimeMillis();
+        Map<String, Integer> result = ibpPositionSyncService.scanAndSync();
+        long elapsed = System.currentTimeMillis() - start;
+        log.info("[API] POST /syn/ibp-position-sync 完成: stats={}, 耗时={}ms", result, elapsed);
+        return Map.of("message", "IBP部位同步完成", "stats", result, "elapsedMs", elapsed);
+    }
+
     @Operation(summary = "医嘱同步",
             description = "扫描在院患者的医嘱数据（如鼻饲液、饮食类型），同步到bedside对应code中")
     @PostMapping("/order-sync")
@@ -166,7 +183,7 @@ public class SynDataController {
     @Operation(summary = "源联动同步",
             description = "当某个触发code（如IABP反博压、心输出量指数）出现新数据时，"
                     + "把同一时间点的其他code值联动写入目标code。"
-                    + "例如：IABP反博压记录出现时，把同时刻的心率、有创血压联动写到iabp心率、iabp收缩压等字段")
+                    + "例如：IABP反博压记录出现时，把同时刻的心率联动写到iabp心率字段")
     @PostMapping("/source-sync")
     public Map<String, Object> sourceSync() {
         log.info("[API] POST /syn/source-sync - 手动触发源联动同步");

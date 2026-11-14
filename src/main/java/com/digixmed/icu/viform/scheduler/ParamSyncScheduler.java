@@ -9,6 +9,7 @@ import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
+import org.springframework.util.StringUtils;
 
 import java.time.*;
 import java.util.Date;
@@ -127,6 +128,55 @@ public class ParamSyncScheduler {
         } else {
             log.info("[Scheduler] 无需补偿调度");
         }
+    }
+
+    // ==================== 门槛组补偿扫描 ====================
+
+    /**
+     * 门槛组（配置了 gate-code 的分组，如 iabp + param_压力调整）补偿扫描。
+     *
+     * <p>每 {@code sync.gate-scan-interval-ms}（默认 3 分钟）重扫回溯窗口
+     * （{@code sync.gate-lookback-hours}，默认 24h）内已到触发时刻的时点：
+     * 门槛标记「开始/暂停」事后补录后自动补偿（如 17:41 的「开始」20:01 才录入，
+     * 18:00 时点首轮没同步上，下一轮扫描即补上）。幂等由变动跟随保证。</p>
+     *
+     * <p>非门槛分组不参与本扫描，保持原有的「到点触发一次」行为。</p>
+     */
+    @Scheduled(fixedDelayString = "${sync.gate-scan-interval-ms:180000}")
+    public void gatedGroupCompensation() {
+        ZoneId zone = ZoneId.of(syncGroupsProperties.getTimezone());
+        ZonedDateTime now = ZonedDateTime.now(zone);
+        ZonedDateTime windowStart = now.minusHours(syncGroupsProperties.getGateLookbackHours());
+        int advance = syncGroupsProperties.getAdvanceMinutes();
+
+        int executed = 0;
+        for (SyncGroup group : syncGroupsProperties.getGroups()) {
+            if (!StringUtils.hasText(group.getGateCode())) {
+                continue; // 非门槛分组不参与补偿扫描
+            }
+            for (String timeStr : group.getTimes()) {
+                LocalTime timePoint = LocalTime.parse(timeStr);
+                for (LocalDate day = windowStart.toLocalDate();
+                     !day.isAfter(now.toLocalDate());
+                     day = day.plusDays(1)) {
+                    ZonedDateTime checkpoint = ZonedDateTime.of(day, timePoint, zone);
+                    if (checkpoint.minusMinutes(advance).isAfter(now)) {
+                        continue; // 未到触发时刻
+                    }
+                    if (checkpoint.isBefore(windowStart)) {
+                        continue; // 超出回溯窗口
+                    }
+                    try {
+                        paramTimedSyncService.sync(group, Date.from(checkpoint.toInstant()));
+                        executed++;
+                    } catch (Exception e) {
+                        log.error("[Scheduler] 门槛组补偿异常 group={}, checkpoint={}",
+                                group.getName(), checkpoint, e);
+                    }
+                }
+            }
+        }
+        log.debug("[Scheduler] 门槛组补偿扫描完成，执行 {} 个时点", executed);
     }
 
     // ==================== 内部工具方法 ====================

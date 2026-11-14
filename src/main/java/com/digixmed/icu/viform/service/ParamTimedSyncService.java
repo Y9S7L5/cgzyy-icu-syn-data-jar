@@ -1,5 +1,6 @@
 package com.digixmed.icu.viform.service;
 
+import com.digixmed.icu.viform.common.StartPauseGate;
 import com.digixmed.icu.viform.config.SyncGroupsProperties;
 import com.digixmed.icu.viform.config.SyncGroupsProperties.SyncGroup;
 import com.digixmed.icu.viform.entity.Bedside;
@@ -79,7 +80,7 @@ public class ParamTimedSyncService {
         List<Patient> admittedPatients = patients.stream()
                 .filter(p -> p.getIcuAdmissionTime() != null)
                 .collect(Collectors.toList());
-        log.info("[ParamSync] 在科患者数量: {} (总在院: {})", admittedPatients.size(), patients.size());
+        log.debug("[ParamSync] 在科患者数量: {} (总在院: {})", admittedPatients.size(), patients.size());
 
         if (admittedPatients.isEmpty()) {
             return;
@@ -98,9 +99,15 @@ public class ParamTimedSyncService {
                 .min(Date::compareTo)
                 .orElse(new Date());
 
+        // 门槛 code（如 param_压力调整）一并查询，用于窗口判断（不参与前推补写）
+        List<String> queryCodes = new ArrayList<>(group.getCodes());
+        if (StringUtils.hasText(group.getGateCode()) && !queryCodes.contains(group.getGateCode())) {
+            queryCodes.add(group.getGateCode());
+        }
+
         List<Bedside> allBedsides = bedsideRepository.findByPidInAndCodeInAndTimeAfter(
-                patientIds, group.getCodes(), earliestAdmission);
-        log.info("[ParamSync] 命中 bedside 记录: {} 条 (起始时间={})", allBedsides.size(), earliestAdmission);
+                patientIds, queryCodes, earliestAdmission);
+        log.debug("[ParamSync] 命中 bedside 记录: {} 条 (起始时间={})", allBedsides.size(), earliestAdmission);
 
         // 按 pid → code → List<Bedside> 分组
         Map<String, Map<String, List<Bedside>>> bedsideTree = new HashMap<>();
@@ -127,6 +134,19 @@ public class ParamTimedSyncService {
             }
 
             Map<String, List<Bedside>> codeMap = bedsideTree.getOrDefault(patient.getId(), Collections.emptyMap());
+
+            // --- 门槛：配置了 gate-code（param_压力调整）时，只在「开始~暂停」窗口内同步 ---
+            if (StringUtils.hasText(group.getGateCode())) {
+                List<Bedside> gateRecords = codeMap.getOrDefault(group.getGateCode(), Collections.emptyList());
+                if (!StartPauseGate.isInWindow(gateRecords, targetTime)) {
+                    log.debug("[ParamSync] pid={}, targetTime={} 不在 {} 开始~暂停 窗口内，跳过该组",
+                            patient.getId(), timeLabel, group.getGateCode());
+                    saveGateSkipLog(patient, group.getGateCode(), targetTime);
+                    skipCount += group.getCodes().size();
+                    continue;
+                }
+            }
+
             for (String code : group.getCodes()) {
                 try {
                     // 跳过已废弃不再同步的code
@@ -173,7 +193,7 @@ public class ParamTimedSyncService {
                 .collect(Collectors.toList());
 
         if (validSources.isEmpty()) {
-            log.info("[ParamSync] 无可用源数据 pid={}, code={}, targetTime={}, 过滤前={}条",
+            log.debug("[ParamSync] 无可用源数据 pid={}, code={}, targetTime={}, 过滤前={}条",
                     patient.getId(), code, String.format("%tR", targetTime), totalBeforeFilter);
             saveSkipLog(patient, code, targetTime, null,
                     String.format("无可用源数据（valid=true & strVal非空 & time>=入科时间 过滤后为空，过滤前%d条）", totalBeforeFilter));
@@ -191,7 +211,7 @@ public class ParamTimedSyncService {
             return false;
         }
 
-        log.info("[ParamSync] 选定源数据 pid={}, code={}, 源time={}, 源strVal={}, 候选{}条/原始{}条",
+        log.debug("[ParamSync] 选定源数据 pid={}, code={}, 源time={}, 源strVal={}, 候选{}条/原始{}条",
                 patient.getId(), code, source.getTime(), source.getStrVal(),
                 validSources.size(), totalBeforeFilter);
 
@@ -255,8 +275,23 @@ public class ParamTimedSyncService {
 
     private void saveSkipLog(Patient patient, String code, Date targetTime,
                              String sourceKey, String message) {
+        // 每个 (pid, code, 时点) 只记一条 SKIP（补偿扫描会周期重跑，避免重复刷屏）
+        if (syncLogRepository.findByPidAndCodeAndTargetTimePoint(patient.getId(), code, targetTime).isPresent()) {
+            return;
+        }
         BedsideSyncLog log = buildLog(BedsideSyncLog.TYPE_PARAM, code, patient,
                 sourceKey, targetTime, null, BedsideSyncLog.RESULT_SKIP, message);
+        syncLogRepository.save(log);
+    }
+
+    /** 门槛窗口外的 SKIP 日志：每个 (pid, 门槛code, 时点) 只记一条。 */
+    private void saveGateSkipLog(Patient patient, String gateCode, Date targetTime) {
+        if (syncLogRepository.findByPidAndCodeAndTargetTimePoint(patient.getId(), gateCode, targetTime).isPresent()) {
+            return;
+        }
+        BedsideSyncLog log = buildLog(BedsideSyncLog.TYPE_PARAM, gateCode, patient,
+                null, targetTime, null, BedsideSyncLog.RESULT_SKIP,
+                "不在 " + gateCode + " 开始~暂停 窗口内，跳过本组同步");
         syncLogRepository.save(log);
     }
 

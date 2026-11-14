@@ -35,14 +35,15 @@ sync:
   advance-minutes: 5                     # 提前量（分钟），如 10:00 同步于 09:55 触发
   timezone: Asia/Shanghai
   edit-user: 6a1f9f01e467916d244bbdaa   # 系统写入账号
+  gate-scan-interval-ms: 180000          # 门槛组（gate-code）补偿扫描：每3分钟重扫回溯窗口内已到时点
+  gate-lookback-hours: 24                # 门槛组补偿回溯窗口（小时）
   groups:
     - name: temperature-nibp
-      description: 体温部位、NIBP部位、IBP部位
+      description: 体温部位、NIBP部位
       times: ["02:00","06:00","10:00","14:00","18:00","22:00"]
       codes:
         - param_tiWenBuWei
         - param_NIBP部位
-        - param_ibp部位
 
     - name: intubation-airway
       description: 插管方式/查管长度/床头抬高
@@ -54,6 +55,7 @@ sync:
 
     - name: iabp
       description: IABP 主动脉球囊反搏相关
+      gate-code: param_压力调整           # 门槛：仅在 开始~暂停 窗口内前推补写，窗口外跳过
       times: ["09:00","13:00","17:00","21:00"]
       codes:
         - param_是否正确执行冲洗导管与校零
@@ -72,6 +74,24 @@ sync:
         - param_穿刺侧肢体远端肢体有无紫绀及肿胀
 
 # ===================================================================
+# IBP 部位前推补写（只针对 param_ibp部位）
+# 与上面 temperature-nibp 组的区别：
+#   1. 时点后 delay-minutes 分钟由定时任务精确回传（02:00 的检查点 02:05 整）
+#   2. 对应时点的 param_ibp_s 必须有有效数据才同步，没数据挂起
+#   3. param_ibp_s 迟到录入后，由独立补偿任务每 3 分钟扫描自动补上，
+#      不等下一轮定时任务
+# ===================================================================
+ibp-position-sync:
+  enabled: true
+  timezone: Asia/Shanghai
+  edit-user: 6a1f9f01e467916d244bbdaa
+  checkpoint-times: ["02:00","06:00","10:00","14:00","18:00","22:00"]
+  delay-minutes: 5                      # 时点后延迟：02:00 的检查点 02:05 整回传
+  lookback-hours: 24                    # 补偿回溯窗口：窗口内未完成的检查点持续重试
+  trigger-cron: "0 * * * * *"           # 定时回传：每分钟检查是否到「时点+5分钟」，到点立即同步
+  compensate-cron: "0 */3 * * * *"      # 补偿扫描：每 3 分钟独立执行一次
+
+# ===================================================================
 # 源 code 驱动同时间点跨 code 值联动同步
 # ===================================================================
 source-sync:
@@ -85,22 +105,24 @@ source-sync:
     # --- 规则1: IABP 反博压触发联动 ---
     - name: iabp-pressure
       trigger-code: param_反博压
+      gate-code: param_压力调整           # 门槛：仅在 开始~暂停 窗口内联动 param_iabp心率
       mappings:
         - target-code: param_iabp心率
           source-codes:
             - param_HR
-        - target-code: param_iabp收缩压
-          source-codes:
-            - param_ibp_s        # 有创优先
-            - param_nibp_s
-        - target-code: param_iabp舒张压
-          source-codes:
-            - param_ibp_d
-            - param_nibp_d
-        - target-code: param_iabp平均压
-          source-codes:
-            - param_ibp_m
-            - param_nibp_m
+        # 2026-11 废弃，不再联动（SourceDrivenSyncService.DISABLED_TARGET_CODES 亦跳过）
+        # - target-code: param_iabp收缩压
+        #   source-codes:
+        #     - param_ibp_s        # 有创优先
+        #     - param_nibp_s
+        # - target-code: param_iabp舒张压
+        #   source-codes:
+        #     - param_ibp_d
+        #     - param_nibp_d
+        # - target-code: param_iabp平均压
+        #   source-codes:
+        #     - param_ibp_m
+        #     - param_nibp_m
 
 # ===================================================================
 # 人大金仓（KingbaseES）只读数据源（血糖视图拉取）

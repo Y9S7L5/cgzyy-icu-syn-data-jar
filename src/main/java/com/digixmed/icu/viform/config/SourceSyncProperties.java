@@ -60,6 +60,12 @@ public class SourceSyncProperties {
          */
         private String triggerCode;
 
+        /**
+         * 门槛 code（可选，如 param_压力调整）：配置后，本规则只在该 code 的
+         * 「开始~暂停」窗口内联动，窗口外跳过（门槛标记按完整历史判断，不受回溯窗口限制）。
+         */
+        private String gateCode;
+
         /** 映射列表 */
         private List<Mapping> mappings = new ArrayList<>();
     }

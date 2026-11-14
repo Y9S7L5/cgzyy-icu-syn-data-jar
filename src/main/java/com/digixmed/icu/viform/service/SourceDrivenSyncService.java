@@ -1,5 +1,6 @@
 package com.digixmed.icu.viform.service;
 
+import com.digixmed.icu.viform.common.StartPauseGate;
 import com.digixmed.icu.viform.config.SourceSyncProperties;
 import com.digixmed.icu.viform.config.SourceSyncProperties.Mapping;
 import com.digixmed.icu.viform.config.SourceSyncProperties.Rule;
@@ -68,6 +69,13 @@ public class SourceDrivenSyncService {
             "param_CI(心输出量指数)"
     );
 
+    /** 已废弃不再联动的目标code列表（2026-11 废弃：IABP 收缩压/舒张压/平均压不再源联动，iabp心率保留） */
+    private static final Set<String> DISABLED_TARGET_CODES = Set.of(
+            "param_iabp收缩压",
+            "param_iabp舒张压",
+            "param_iabp平均压"
+    );
+
     // ==================== 入口方法 ====================
 
     /**
@@ -119,6 +127,20 @@ public class SourceDrivenSyncService {
         log.info("[SourceSync] 开始执行规则: name={}, triggerCode={}", rule.getName(), rule.getTriggerCode());
         int total = 0, success = 0, skip = 0, fail = 0;
 
+        // 过滤已废弃的目标code（2026-11 废弃：IABP 收缩压/舒张压/平均压）
+        List<Mapping> activeMappings = rule.getMappings().stream()
+                .filter(m -> !DISABLED_TARGET_CODES.contains(m.getTargetCode()))
+                .collect(Collectors.toList());
+        int disabledCount = rule.getMappings().size() - activeMappings.size();
+        if (disabledCount > 0) {
+            log.info("[SourceSync] 规则[{}] 跳过 {} 个已废弃目标code: {}", rule.getName(),
+                    disabledCount, DISABLED_TARGET_CODES);
+        }
+        if (activeMappings.isEmpty()) {
+            log.info("[SourceSync] 规则[{}] 无有效映射，跳过", rule.getName());
+            return Map.of("total", 0, "success", 0, "skip", 0, "fail", 0);
+        }
+
         // 1. 查在院患者
         List<Patient> patients = patientRepository.findByStatus(STATUS_ADMITTED);
         if (CollectionUtils.isEmpty(patients)) {
@@ -143,12 +165,27 @@ public class SourceDrivenSyncService {
 
         Set<String> allCodes = new LinkedHashSet<>();
         allCodes.add(rule.getTriggerCode());
-        for (Mapping m : rule.getMappings()) {
+        for (Mapping m : activeMappings) {
             allCodes.add(m.getTargetCode());
             allCodes.addAll(m.getSourceCodes());
         }
         List<String> codeList = new ArrayList<>(allCodes);
         log.info("[SourceSync] 规则[{}] 涉及 codes: {}", rule.getName(), codeList);
+
+        // --- 门槛 code（param_压力调整）：加载该患者全部标记记录（开始/暂停按 time 生效，
+        //     不受 lookback 回溯窗口限制，事后补录也要能判断） ---
+        String gateCode = rule.getGateCode();
+        Map<String, List<Bedside>> gateByPid = new HashMap<>();
+        if (StringUtils.hasText(gateCode)) {
+            List<Bedside> gateRecords = bedsideRepository.findByPidInAndCodeIn(pids, List.of(gateCode));
+            for (Bedside b : gateRecords) {
+                if (StringUtils.hasText(b.getPid())) {
+                    gateByPid.computeIfAbsent(b.getPid(), k -> new ArrayList<>()).add(b);
+                }
+            }
+            log.info("[SourceSync] 规则[{}] 门槛 {}: 加载 {} 条标记记录",
+                    rule.getName(), gateCode, gateRecords.size());
+        }
 
         // 3. lookback 窗口（提前计算，用于 MongoDB 查询过滤）
         Date now = new Date();
@@ -196,9 +233,20 @@ public class SourceDrivenSyncService {
             for (Bedside trigger : validTriggers) {
                 Date timeT = trigger.getTime();
                 long timeTMs = timeT.getTime();
-                total += rule.getMappings().size();
+                total += activeMappings.size();
 
-                for (Mapping mapping : rule.getMappings()) {
+                // --- 门槛：T 不在 param_压力调整「开始~暂停」窗口内 → 跳过本 T 全部映射 ---
+                if (StringUtils.hasText(gateCode)
+                        && !StartPauseGate.isInWindow(
+                                gateByPid.getOrDefault(pid, Collections.emptyList()), timeT)) {
+                    log.debug("[SourceSync] pid={}, T={} 不在 {} 开始~暂停 窗口内，跳过联动",
+                            pid, timeT, gateCode);
+                    saveGateSkipLog(patient, gateCode, timeT);
+                    skip += activeMappings.size();
+                    continue;
+                }
+
+                for (Mapping mapping : activeMappings) {
                     try {
                         // 按 sourceCodes 优先级找第一个在 T(±tolerance) 有效的源记录（有创优先）
                         Bedside source = findFirstValidSource(patientData, mapping.getSourceCodes(),
@@ -362,6 +410,17 @@ public class SourceDrivenSyncService {
         BedsideSyncLog log = buildLog(BedsideSyncLog.TYPE_SOURCE, code, patient,
                 null, targetTime, null, BedsideSyncLog.RESULT_FAIL,
                 errorMsg != null ? errorMsg.substring(0, Math.min(errorMsg.length(), 500)) : "未知异常");
+        syncLogRepository.save(log);
+    }
+
+    /** 门槛窗口外的 SKIP 日志：每个 (pid, 门槛code, 时点) 只记一条（扫描周期重跑不刷屏）。 */
+    private void saveGateSkipLog(Patient patient, String gateCode, Date targetTime) {
+        if (syncLogRepository.findByPidAndCodeAndTargetTimePoint(patient.getId(), gateCode, targetTime).isPresent()) {
+            return;
+        }
+        BedsideSyncLog log = buildLog(BedsideSyncLog.TYPE_SOURCE, gateCode, patient,
+                null, targetTime, null, BedsideSyncLog.RESULT_SKIP,
+                "不在 " + gateCode + " 开始~暂停 窗口内，跳过联动");
         syncLogRepository.save(log);
     }
 

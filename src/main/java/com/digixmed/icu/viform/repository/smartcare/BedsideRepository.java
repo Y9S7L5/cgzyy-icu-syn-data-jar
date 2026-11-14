@@ -39,6 +39,9 @@ public interface BedsideRepository extends MongoRepository<Bedside, String> {
     /** 批量按患者 ID + 编码 + 时间范围查询。 */
     List<Bedside> findByPidInAndCodeAndTimeAfter(Collection<String> pids, String code, Date time);
 
+    /** 批量按患者 ID + 编码 + 时间点集合精确查询。 */
+    List<Bedside> findByPidInAndCodeAndTimeIn(Collection<String> pids, String code, Collection<Date> times);
+
     /** 仅查询有效记录。 */
     List<Bedside> findByPidAndValidTrue(String pid);
 }
