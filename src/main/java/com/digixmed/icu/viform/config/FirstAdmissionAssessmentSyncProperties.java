@@ -59,8 +59,29 @@ public class FirstAdmissionAssessmentSyncProperties {
     /** 目标值与源值一致时不执行数据库更新（默认必须为 true） */
     private boolean updateOnlyWhenChanged = true;
 
-    /** 评分类型 */
+    /** 评分类型（跌倒/坠床） */
     private String scoreType = "patientFallDangerLJRMYY";
+
+    /**
+     * Braden 压疮评分类型（score 集合 scoreType）。
+     * <p>[修改记录] 2026-12-04: Braden 同步来源从 bedside.param_yaChuang_score
+     * 改为 score.scoreType=bradenScore（total→braden, conclusion→branden2）。</p>
+     */
+    private String bradenScoreType = "bradenScore";
+
+    /**
+     * 自理能力评分类型（score 集合 scoreType）。
+     * <p>[修改记录] 2026-12-04: 自理能力同步来源从 bedside.param_score_adl
+     * 改为 score.scoreType=selfCareAbility（total→shzlnl, conclusion→依赖程度勾选 shzlnl1~4）。</p>
+     */
+    private String selfCareScoreType = "selfCareAbility";
+
+    /**
+     * 管道滑脱评分类型（score 集合 scoreType）。
+     * <p>[修改记录] 2026-12-04: 管道滑脱同步来源从 bedside.param_score_unPlannedCGZYY
+     * 改为 score.scoreType=unPlannedCGZYYScore（total→dght, conclusion→dght2）。</p>
+     */
+    private String unPlannedScoreType = "unPlannedCGZYYScore";
 
     /** 目标表单编码列表 */
     private List<String> formCodes = Arrays.asList("ruyuanhulipinggudan", "zhuanruhulipinggudan");
@@ -68,8 +89,6 @@ public class FirstAdmissionAssessmentSyncProperties {
     /** 需要查询的 bedside code 列表 */
     private List<String> bedsideCodes = Arrays.asList(
             "param_tengTong_score",
-            "param_yaChuang_score",
-            "param_score_adl",
             "param_score_unPlannedCGZYY",
             "param_nibp_s",
             "param_nibp_d",

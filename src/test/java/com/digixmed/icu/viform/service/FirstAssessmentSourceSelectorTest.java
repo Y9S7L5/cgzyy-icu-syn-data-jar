@@ -25,6 +25,12 @@ class FirstAssessmentSourceSelectorTest {
     /** 皮肤损伤风险及预防告知书（Braden 风险等级勾选） */
     private static final String SKIN_FORM_CODE = "huanzhepifusunshangfengxianjiyufanggaozhishu";
 
+    /** scoreType 常量（与默认配置一致） */
+    private static final String FALL_SCORE_TYPE = "patientFallDangerLJRMYY";
+    private static final String BRADEN_SCORE_TYPE = "bradenScore";
+    private static final String SELF_CARE_SCORE_TYPE = "selfCareAbility";
+    private static final String UNPLANNED_SCORE_TYPE = "unPlannedCGZYYScore";
+
     /** Braden 风险勾选字段编码（照抄表单定义） */
     private static final String RISK_FIELD_NONE = "3";
     private static final String RISK_FIELD_MILD = "3m";
@@ -44,8 +50,7 @@ class FirstAssessmentSourceSelectorTest {
     private static final String RISK_OPT_VERY_SEVERE = "jigaodufengxian(≤9fen)。";
 
     /** 模拟的数据库选项编码（非中文、非拼音猜测，仅为测试用） */
-    private static final String DEP_FIELD = "shzlnlChecked";
-    private static final String DEP_OPT_NONE = "opt_dep_001";
+    private static final String DEP_FIELD = "shzlnlChecked";    private static final String DEP_OPT_NONE = "opt_dep_001";
     private static final String DEP_OPT_MILD = "opt_dep_002";
     private static final String DEP_OPT_MODERATE = "opt_dep_003";
     private static final String DEP_OPT_SEVERE = "opt_dep_004";
@@ -335,72 +340,72 @@ class FirstAssessmentSourceSelectorTest {
 
     @Test
     void candidate_bradenScoreOnly() {
-        Bedside braden = buildBedside("p1", "param_yaChuang_score", "12(高度危险)",
-                parseDate("2026-08-01T11:00:00"), new Date(), "id1");
-        Map<String, Map<String, Bedside>> bedsideMap = Map.of("p1", Map.of("param_yaChuang_score", braden));
-        Map<String, Object> result = selector.buildCandidateValues("p1", bedsideMap, Collections.emptyMap(), FORM_CODE);
+        // [修改记录] 2026-12-04: Braden 来源改为 score.scoreType=bradenScore（total→braden, conclusion→branden2）
+        Map<String, Map<String, Score>> bradenMap = scoreMapOf(BRADEN_SCORE_TYPE, buildBradenScore("p1", 12, "高度危险"));
+        Map<String, Object> result = selector.buildCandidateValues("p1", Collections.emptyMap(),
+                bradenMap, FORM_CODE);
         assertEquals("12", result.get("braden"));
+        assertEquals("高度危险", result.get("branden2"));
     }
 
     // ── Braden 风险等级勾选（皮肤损伤风险告知书） ─────────────────────
 
-    /** 取值口径与 braden 一致：param_yaChuang_score 首条 + 取数值，再按分值区间定位勾选项 */
-    private Map<String, Object> buildSkinFormCandidates(String bradenStrVal) {
-        Bedside braden = buildBedside("p1", "param_yaChuang_score", bradenStrVal,
-                parseDate("2026-08-01T11:00:00"), new Date(), "id1");
-        Map<String, Map<String, Bedside>> bedsideMap = Map.of("p1", Map.of("param_yaChuang_score", braden));
-        return selector.buildCandidateValues("p1", bedsideMap, Collections.emptyMap(), SKIN_FORM_CODE);
+    /** 取值口径与 braden 一致：bradenScore 首条 total，再按分值区间定位勾选项 */
+    private Map<String, Object> buildSkinFormCandidates(Object total) {
+        Map<String, Map<String, Score>> bradenMap = scoreMapOf(BRADEN_SCORE_TYPE, buildBradenScore("p1", total, null));
+        return selector.buildCandidateValues("p1", Collections.emptyMap(),
+                bradenMap, SKIN_FORM_CODE);
     }
 
     @Test
     void candidate_bradenRisk_none() {
-        Map<String, Object> result = buildSkinFormCandidates("20（无风险）");
+        Map<String, Object> result = buildSkinFormCandidates(20);
         assertEquals(Collections.singletonList(RISK_OPT_NONE), result.get(RISK_FIELD_NONE));
     }
 
     @Test
     void candidate_bradenRisk_mild() {
-        Map<String, Object> result = buildSkinFormCandidates("18（轻度危险）");
+        Map<String, Object> result = buildSkinFormCandidates(18);
         assertEquals(Collections.singletonList(RISK_OPT_MILD), result.get(RISK_FIELD_MILD));
     }
 
     @Test
     void candidate_bradenRisk_moderate() {
-        Map<String, Object> result = buildSkinFormCandidates("13(中度风险)");
+        Map<String, Object> result = buildSkinFormCandidates(13);
         assertEquals(Collections.singletonList(RISK_OPT_MODERATE), result.get(RISK_FIELD_MODERATE));
     }
 
     @Test
     void candidate_bradenRisk_severe() {
-        Map<String, Object> result = buildSkinFormCandidates("12(高度危险)");
+        Map<String, Object> result = buildSkinFormCandidates(12);
         assertEquals(Collections.singletonList(RISK_OPT_SEVERE), result.get(RISK_FIELD_SEVERE));
     }
 
     @Test
     void candidate_bradenRisk_verySevere() {
-        Map<String, Object> result = buildSkinFormCandidates("8（极高度风险）");
+        Map<String, Object> result = buildSkinFormCandidates(8);
         assertEquals(Collections.singletonList(RISK_OPT_VERY_SEVERE), result.get(RISK_FIELD_VERY_SEVERE));
     }
 
     @Test
     void candidate_bradenRisk_boundaries() {
         // ≥19 → NONE（含 19、超过 19）
-        assertEquals(Collections.singletonList(RISK_OPT_NONE), buildSkinFormCandidates("19").get(RISK_FIELD_NONE));
-        assertEquals(Collections.singletonList(RISK_OPT_NONE), buildSkinFormCandidates("25").get(RISK_FIELD_NONE));
+        assertEquals(Collections.singletonList(RISK_OPT_NONE), buildSkinFormCandidates(19).get(RISK_FIELD_NONE));
+        assertEquals(Collections.singletonList(RISK_OPT_NONE), buildSkinFormCandidates(25).get(RISK_FIELD_NONE));
         // 15-18 → MILD
-        assertEquals(Collections.singletonList(RISK_OPT_MILD), buildSkinFormCandidates("15").get(RISK_FIELD_MILD));
+        assertEquals(Collections.singletonList(RISK_OPT_MILD), buildSkinFormCandidates(15).get(RISK_FIELD_MILD));
         // 13-14 → MODERATE
-        assertEquals(Collections.singletonList(RISK_OPT_MODERATE), buildSkinFormCandidates("14").get(RISK_FIELD_MODERATE));
+        assertEquals(Collections.singletonList(RISK_OPT_MODERATE), buildSkinFormCandidates(14).get(RISK_FIELD_MODERATE));
         // 10-12 → SEVERE
-        assertEquals(Collections.singletonList(RISK_OPT_SEVERE), buildSkinFormCandidates("10").get(RISK_FIELD_SEVERE));
+        assertEquals(Collections.singletonList(RISK_OPT_SEVERE), buildSkinFormCandidates(10).get(RISK_FIELD_SEVERE));
         // ≤9 → VERY_SEVERE
-        assertEquals(Collections.singletonList(RISK_OPT_VERY_SEVERE), buildSkinFormCandidates("9").get(RISK_FIELD_VERY_SEVERE));
-        assertEquals(Collections.singletonList(RISK_OPT_VERY_SEVERE), buildSkinFormCandidates("0").get(RISK_FIELD_VERY_SEVERE));
+        assertEquals(Collections.singletonList(RISK_OPT_VERY_SEVERE), buildSkinFormCandidates(9).get(RISK_FIELD_VERY_SEVERE));
+        assertEquals(Collections.singletonList(RISK_OPT_VERY_SEVERE), buildSkinFormCandidates(0).get(RISK_FIELD_VERY_SEVERE));
     }
 
     @Test
     void candidate_bradenRisk_onlyOneLevelChecked() {
-        Map<String, Object> result = buildSkinFormCandidates("12(高度危险)");
+        Map<String, Object> result = buildSkinFormCandidates(12);
         // 只勾选命中的那一档，其余档位字段不得出现
         assertEquals(1, result.size());
         assertTrue(result.containsKey(RISK_FIELD_SEVERE));
@@ -408,13 +413,12 @@ class FirstAssessmentSourceSelectorTest {
 
     @Test
     void candidate_bradenRisk_skipsGenericAssessmentFields() {
-        Bedside braden = buildBedside("p1", "param_yaChuang_score", "12(高度危险)",
-                parseDate("2026-08-01T11:00:00"), new Date(), "id1");
+        Map<String, Map<String, Score>> bradenMap = scoreMapOf(BRADEN_SCORE_TYPE, buildBradenScore("p1", 12, "高度危险"));
         Bedside adl = buildBedside("p1", "param_score_adl", "90（无依赖）",
                 parseDate("2026-08-01T11:00:00"), new Date(), "id2");
-        Map<String, Map<String, Bedside>> bedsideMap = Map.of("p1", Map.of(
-                "param_yaChuang_score", braden, "param_score_adl", adl));
-        Map<String, Object> result = selector.buildCandidateValues("p1", bedsideMap, Collections.emptyMap(), SKIN_FORM_CODE);
+        Map<String, Map<String, Bedside>> bedsideMap = Map.of("p1", Map.of("param_score_adl", adl));
+        Map<String, Object> result = selector.buildCandidateValues("p1", bedsideMap,
+                bradenMap, SKIN_FORM_CODE);
         // 告知书只有风险勾选，不写 braden/branden2/shzlnl 等评估单通用字段
         assertFalse(result.containsKey("braden"));
         assertFalse(result.containsKey("branden2"));
@@ -427,16 +431,17 @@ class FirstAssessmentSourceSelectorTest {
         Bedside teng = buildBedside("p1", "param_tengTong_score", "3",
                 parseDate("2026-08-01T11:00:00"), new Date(), "id1");
         Map<String, Map<String, Bedside>> bedsideMap = Map.of("p1", Map.of("param_tengTong_score", teng));
-        Map<String, Object> result = selector.buildCandidateValues("p1", bedsideMap, Collections.emptyMap(), SKIN_FORM_CODE);
+        Map<String, Object> result = selector.buildCandidateValues("p1", bedsideMap,
+                Collections.emptyMap(), SKIN_FORM_CODE);
         assertTrue(result.isEmpty());
     }
 
     @Test
     void candidate_dependencyNone() {
-        Bedside adl = buildBedside("p1", "param_score_adl", "90（无依赖）",
-                parseDate("2026-08-01T11:00:00"), new Date(), "id1");
-        Map<String, Map<String, Bedside>> bedsideMap = Map.of("p1", Map.of("param_score_adl", adl));
-        Map<String, Object> result = selector.buildCandidateValues("p1", bedsideMap, Collections.emptyMap(), FORM_CODE);
+        // [修改记录] 2026-12-04: 自理能力来源改为 score.scoreType=selfCareAbility（total→shzlnl, conclusion→依赖勾选）
+        Map<String, Map<String, Score>> selfCareMap = scoreMapOf(SELF_CARE_SCORE_TYPE,
+                buildSelfCareScore("p1", 90, "无依赖"));
+        Map<String, Object> result = selector.buildCandidateValues("p1", Collections.emptyMap(), selfCareMap, FORM_CODE);
         assertEquals("90", result.get("shzlnl"));
         // 硬编码逻辑：无依赖 → shzlnl1 = ["wuyilai"]
         assertEquals(Collections.singletonList("wuyilai"), result.get("shzlnl1"));
@@ -444,10 +449,9 @@ class FirstAssessmentSourceSelectorTest {
 
     @Test
     void candidate_dependencyMild() {
-        Bedside adl = buildBedside("p1", "param_score_adl", "90（轻度依赖）",
-                parseDate("2026-08-01T11:00:00"), new Date(), "id1");
-        Map<String, Map<String, Bedside>> bedsideMap = Map.of("p1", Map.of("param_score_adl", adl));
-        Map<String, Object> result = selector.buildCandidateValues("p1", bedsideMap, Collections.emptyMap(), FORM_CODE);
+        Map<String, Map<String, Score>> selfCareMap = scoreMapOf(SELF_CARE_SCORE_TYPE,
+                buildSelfCareScore("p1", 90, "轻度依赖"));
+        Map<String, Object> result = selector.buildCandidateValues("p1", Collections.emptyMap(), selfCareMap, FORM_CODE);
         assertEquals("90", result.get("shzlnl"));
         // 硬编码逻辑：轻度依赖 → shzlnl2 = ["qingduyilai"]
         assertEquals(Collections.singletonList("qingduyilai"), result.get("shzlnl2"));
@@ -455,10 +459,9 @@ class FirstAssessmentSourceSelectorTest {
 
     @Test
     void candidate_dependencyModerate() {
-        Bedside adl = buildBedside("p1", "param_score_adl", "60（中度依赖）",
-                parseDate("2026-08-01T11:00:00"), new Date(), "id1");
-        Map<String, Map<String, Bedside>> bedsideMap = Map.of("p1", Map.of("param_score_adl", adl));
-        Map<String, Object> result = selector.buildCandidateValues("p1", bedsideMap, Collections.emptyMap(), FORM_CODE);
+        Map<String, Map<String, Score>> selfCareMap = scoreMapOf(SELF_CARE_SCORE_TYPE,
+                buildSelfCareScore("p1", 60, "中度依赖"));
+        Map<String, Object> result = selector.buildCandidateValues("p1", Collections.emptyMap(), selfCareMap, FORM_CODE);
         assertEquals("60", result.get("shzlnl"));
         // 硬编码逻辑：中度依赖 → shzlnl3 = ["zhongduyilai"]
         assertEquals(Collections.singletonList("zhongduyilai"), result.get("shzlnl3"));
@@ -466,10 +469,9 @@ class FirstAssessmentSourceSelectorTest {
 
     @Test
     void candidate_dependencySevere() {
-        Bedside adl = buildBedside("p1", "param_score_adl", "20（重度依赖）",
-                parseDate("2026-08-01T11:00:00"), new Date(), "id1");
-        Map<String, Map<String, Bedside>> bedsideMap = Map.of("p1", Map.of("param_score_adl", adl));
-        Map<String, Object> result = selector.buildCandidateValues("p1", bedsideMap, Collections.emptyMap(), FORM_CODE);
+        Map<String, Map<String, Score>> selfCareMap = scoreMapOf(SELF_CARE_SCORE_TYPE,
+                buildSelfCareScore("p1", 20, "重度依赖"));
+        Map<String, Object> result = selector.buildCandidateValues("p1", Collections.emptyMap(), selfCareMap, FORM_CODE);
         assertEquals("20", result.get("shzlnl"));
         // 硬编码逻辑：重度依赖 → shzlnl4 = ["zhongduyilai"]
         assertEquals(Collections.singletonList("zhongduyilai"), result.get("shzlnl4"));
@@ -477,11 +479,12 @@ class FirstAssessmentSourceSelectorTest {
 
     @Test
     void candidate_dghtScoreOnly() {
-        Bedside dght = buildBedside("p1", "param_score_unPlannedCGZYY", "8（高风险）",
-                parseDate("2026-08-01T11:00:00"), new Date(), "id1");
-        Map<String, Map<String, Bedside>> bedsideMap = Map.of("p1", Map.of("param_score_unPlannedCGZYY", dght));
-        Map<String, Object> result = selector.buildCandidateValues("p1", bedsideMap, Collections.emptyMap(), FORM_CODE);
+        // [修改记录] 2026-12-04: 管道滑脱来源改为 score.scoreType=unPlannedCGZYYScore（total→dght, conclusion→dght2）
+        Map<String, Map<String, Score>> unPlannedMap = scoreMapOf(UNPLANNED_SCORE_TYPE,
+                buildUnPlannedScore("p1", 8, "高危"));
+        Map<String, Object> result = selector.buildCandidateValues("p1", Collections.emptyMap(), unPlannedMap, FORM_CODE);
         assertEquals("8", result.get("dght"));
+        assertEquals("高危", result.get("dght2"));
     }
 
     // ── 跌倒评估方法（合并到同一字段） ──────────────────────────────
@@ -493,7 +496,7 @@ class FirstAssessmentSourceSelectorTest {
         score.setPatientFallDangerFactorV2(new HashMap<String, Object>() {{
             put("age", true);
         }});
-        Map<String, Score> scoreMap = Map.of("p1", score);
+        Map<String, Map<String, Score>> scoreMap = scoreMapOf(FALL_SCORE_TYPE, score);
         Map<String, Object> result = selector.buildCandidateValues("p1", Collections.emptyMap(), scoreMap, FORM_CODE);
         assertEquals(Collections.singletonList(FALL_OPT_CLINICAL), result.get(FALL_FIELD_1));
     }
@@ -505,7 +508,7 @@ class FirstAssessmentSourceSelectorTest {
         score.setPatientFallDangerFactorV2(new HashMap<String, Object>() {{
             put("fallHistory", 15);
         }});
-        Map<String, Score> scoreMap = Map.of("p1", score);
+        Map<String, Map<String, Score>> scoreMap = scoreMapOf(FALL_SCORE_TYPE, score);
         Map<String, Object> result = selector.buildCandidateValues("p1", Collections.emptyMap(), scoreMap, FORM_CODE);
         // Morse 写入第二个字段 (mpff)
         assertEquals(Collections.singletonList(FALL_OPT_MORSE), result.get(FALL_FIELD_2));
@@ -519,7 +522,7 @@ class FirstAssessmentSourceSelectorTest {
             put("age", true);
             put("fallHistory", 15);
         }});
-        Map<String, Score> scoreMap = Map.of("p1", score);
+        Map<String, Map<String, Score>> scoreMap = scoreMapOf(FALL_SCORE_TYPE, score);
         Map<String, Object> result = selector.buildCandidateValues("p1", Collections.emptyMap(), scoreMap, FORM_CODE);
         // 临床判定法 → lcpdf, Morse → mpff
         assertEquals(Collections.singletonList(FALL_OPT_CLINICAL), result.get(FALL_FIELD_1));
@@ -543,7 +546,7 @@ class FirstAssessmentSourceSelectorTest {
         score.setPatientFallDangerFactorV2(new HashMap<String, Object>() {{
             put("age", true);
         }});
-        Map<String, Score> scoreMap = Map.of("p1", score);
+        Map<String, Map<String, Score>> scoreMap = scoreMapOf(FALL_SCORE_TYPE, score);
         Map<String, Object> result = noFallSelector.buildCandidateValues("p1", Collections.emptyMap(), scoreMap, FORM_CODE);
         assertNull(result.get(FALL_FIELD_1));
     }
@@ -561,22 +564,21 @@ class FirstAssessmentSourceSelectorTest {
         noDepProps.getFormOptionConfigs().put(FORM_CODE, config);
         FirstAssessmentSourceSelector noDepSelector = new FirstAssessmentSourceSelector(noDepProps);
 
-        Bedside adl = buildBedside("p1", "param_score_adl", "90（轻度依赖）",
-                parseDate("2026-08-01T11:00:00"), new Date(), "id1");
-        Map<String, Map<String, Bedside>> bedsideMap = Map.of("p1", Map.of("param_score_adl", adl));
-        Map<String, Object> result = noDepSelector.buildCandidateValues("p1", bedsideMap, Collections.emptyMap(), FORM_CODE);
-        // 分数仍然写入 shzlnl
+        Map<String, Map<String, Score>> selfCareMap = scoreMapOf(SELF_CARE_SCORE_TYPE,
+                buildSelfCareScore("p1", 90, "轻度依赖"));
+        Map<String, Object> result = noDepSelector.buildCandidateValues("p1", Collections.emptyMap(), selfCareMap, FORM_CODE);
+        // 分数仍然写入 shzlnl（total 与配置无关）
         assertEquals("90", result.get("shzlnl"));
         // 但选项字段未配置，不写入选项编码
         assertNull(result.get(DEP_FIELD));
     }
 
     @Test
-    void candidate_dependencyEnglishBracket() {
-        Bedside adl = buildBedside("p1", "param_score_adl", "90(轻度依赖)",
-                parseDate("2026-08-01T11:00:00"), new Date(), "id1");
-        Map<String, Map<String, Bedside>> bedsideMap = Map.of("p1", Map.of("param_score_adl", adl));
-        Map<String, Object> result = selector.buildCandidateValues("p1", bedsideMap, Collections.emptyMap(), FORM_CODE);
+    void candidate_dependencyConclusionTrim() {
+        // conclusion 原文即依赖程度标签（不再截括号），前后空白应被 trim
+        Map<String, Map<String, Score>> selfCareMap = scoreMapOf(SELF_CARE_SCORE_TYPE,
+                buildSelfCareScore("p1", 90, " 轻度依赖 "));
+        Map<String, Object> result = selector.buildCandidateValues("p1", Collections.emptyMap(), selfCareMap, FORM_CODE);
         // 硬编码逻辑：轻度依赖 → shzlnl2 = ["qingduyilai"]
         assertEquals(Collections.singletonList("qingduyilai"), result.get("shzlnl2"));
     }
@@ -600,17 +602,16 @@ class FirstAssessmentSourceSelectorTest {
 
         props.getFormOptionConfigs().put("ruyuanhulipinggudan", config2);
 
-        Bedside adl = buildBedside("p1", "param_score_adl", "90（轻度依赖）",
-                parseDate("2026-08-01T11:00:00"), new Date(), "id1");
-        Map<String, Map<String, Bedside>> bedsideMap = Map.of("p1", Map.of("param_score_adl", adl));
+        Map<String, Map<String, Score>> selfCareMap = scoreMapOf(SELF_CARE_SCORE_TYPE,
+                buildSelfCareScore("p1", 90, "轻度依赖"));
 
         // formCode=zhuanruhulipinggudan → 硬编码逻辑：轻度依赖 → shzlnl2
-        Map<String, Object> result1 = selector.buildCandidateValues("p1", bedsideMap, Collections.emptyMap(),
+        Map<String, Object> result1 = selector.buildCandidateValues("p1", Collections.emptyMap(), selfCareMap,
                 "zhuanruhulipinggudan");
         assertEquals(Collections.singletonList("qingduyilai"), result1.get("shzlnl2"));
 
         // formCode=ruyuanhulipinggudan → 同样硬编码逻辑
-        Map<String, Object> result2 = selector.buildCandidateValues("p1", bedsideMap, Collections.emptyMap(),
+        Map<String, Object> result2 = selector.buildCandidateValues("p1", Collections.emptyMap(), selfCareMap,
                 "ruyuanhulipinggudan");
         assertEquals(Collections.singletonList("qingduyilai"), result2.get("shzlnl2"));
     }
@@ -625,7 +626,7 @@ class FirstAssessmentSourceSelectorTest {
             put("age", true);
             put("fallHistory", 15);
         }});
-        Map<String, Score> scoreMap = Map.of("p1", score);
+        Map<String, Map<String, Score>> scoreMap = scoreMapOf(FALL_SCORE_TYPE, score);
         Map<String, Object> result = selector.buildCandidateValues("p1", Collections.emptyMap(), scoreMap, FORM_CODE);
         // 临床判定法 → lcpdf, Morse → mpff（分别写入不同字段）
         assertEquals(Collections.singletonList(FALL_OPT_CLINICAL), result.get(FALL_FIELD_1));
@@ -640,9 +641,8 @@ class FirstAssessmentSourceSelectorTest {
         emptyProps.setFormOptionConfigs(new LinkedHashMap<>());
         FirstAssessmentSourceSelector emptySelector = new FirstAssessmentSourceSelector(emptyProps);
 
-        Bedside adl = buildBedside("p1", "param_score_adl", "90（轻度依赖）",
-                parseDate("2026-08-01T11:00:00"), new Date(), "id1");
-        Map<String, Map<String, Bedside>> bedsideMap = Map.of("p1", Map.of("param_score_adl", adl));
+        Map<String, Map<String, Score>> selfCareMap = scoreMapOf(SELF_CARE_SCORE_TYPE,
+                buildSelfCareScore("p1", 90, "轻度依赖"));
 
         Score score = new Score();
         score.setPid("p1");
@@ -650,10 +650,13 @@ class FirstAssessmentSourceSelectorTest {
             put("age", true);
             put("fallHistory", 15);
         }});
-        Map<String, Score> scoreMap = Map.of("p1", score);
+        Map<String, Map<String, Score>> scoreMap = scoreMapOf(FALL_SCORE_TYPE, score);
 
-        Map<String, Object> result = emptySelector.buildCandidateValues("p1", bedsideMap, scoreMap, FORM_CODE);
-        // 分数仍然写入 shzlnl（SCORE_FIELD_MAPPING 与配置无关）
+        Map<String, Map<String, Score>> mergedScores = new HashMap<>(selfCareMap);
+        mergedScores.putAll(scoreMap);
+
+        Map<String, Object> result = emptySelector.buildCandidateValues("p1", Collections.emptyMap(), mergedScores, FORM_CODE);
+        // 分数仍然写入 shzlnl（total 与配置无关）
         assertEquals("90", result.get("shzlnl"));
         // 但选项字段未配置，不写入选项编码
         assertNull(result.get(DEP_FIELD));
@@ -669,7 +672,7 @@ class FirstAssessmentSourceSelectorTest {
         factor.put("otherDiagnosis", null);
         factor.put("useWalkTool", null);
         score.setPatientFallDangerFactorV2(factor);
-        Map<String, Score> scoreMap = Map.of("p1", score);
+        Map<String, Map<String, Score>> scoreMap = scoreMapOf(FALL_SCORE_TYPE, score);
         Map<String, Object> result = selector.buildCandidateValues("p1", Collections.emptyMap(), scoreMap, FORM_CODE);
         assertNull(result.get(FALL_FIELD_1));
     }
@@ -679,20 +682,19 @@ class FirstAssessmentSourceSelectorTest {
         Score score = new Score();
         score.setPid("p1");
         score.setPatientFallDangerFactorV2(null);
-        Map<String, Score> scoreMap = Map.of("p1", score);
+        Map<String, Map<String, Score>> scoreMap = scoreMapOf(FALL_SCORE_TYPE, score);
         assertDoesNotThrow(() ->
                 selector.buildCandidateValues("p1", Collections.emptyMap(), scoreMap, FORM_CODE));
     }
 
     @Test
-    void candidate_dependencyNoBracket_noOptionField() {
-        Bedside adl = buildBedside("p1", "param_score_adl", "90",
-                parseDate("2026-08-01T11:00:00"), new Date(), "id1");
-        Map<String, Map<String, Bedside>> bedsideMap = Map.of("p1", Map.of("param_score_adl", adl));
-        Map<String, Object> result = selector.buildCandidateValues("p1", bedsideMap, Collections.emptyMap(), FORM_CODE);
+    void candidate_dependencyNoConclusion_noOptionField() {
+        Map<String, Map<String, Score>> selfCareMap = scoreMapOf(SELF_CARE_SCORE_TYPE,
+                buildSelfCareScore("p1", 90, null));
+        Map<String, Object> result = selector.buildCandidateValues("p1", Collections.emptyMap(), selfCareMap, FORM_CODE);
         // 分数写入 shzlnl
         assertEquals("90", result.get("shzlnl"));
-        // 无括号结论 → 不写入选项字段
+        // 无 conclusion → 不写入选项字段
         assertNull(result.get(DEP_FIELD));
     }
 
@@ -703,7 +705,7 @@ class FirstAssessmentSourceSelectorTest {
         score.setPatientFallDangerFactorV2(new HashMap<String, Object>() {{
             put("fallHistory", 15);
         }});
-        Map<String, Score> scoreMap = Map.of("p1", score);
+        Map<String, Map<String, Score>> scoreMap = scoreMapOf(FALL_SCORE_TYPE, score);
         Map<String, Object> result = selector.buildCandidateValues("p1", Collections.emptyMap(), scoreMap, FORM_CODE);
         // Morse → 第二个字段 (mpff)
         assertTrue(result.get(FALL_FIELD_2) instanceof List);
@@ -876,6 +878,53 @@ class FirstAssessmentSourceSelectorTest {
         s.setEditTime(new Date());
         s.setId(id);
         return s;
+    }
+
+    /** Braden score（scoreType=bradenScore）：total→braden, conclusion→branden2 */
+    private Score buildBradenScore(String pid, Object total, String conclusion) {
+        Score s = new Score();
+        s.setPid(pid);
+        s.setScoreType(BRADEN_SCORE_TYPE);
+        s.setValid(true);
+        s.setTime(parseDate("2026-08-01T11:00:00"));
+        s.setEditTime(new Date());
+        s.setId("braden1");
+        s.setTotal(total);
+        s.setConclusion(conclusion);
+        return s;
+    }
+
+    /** 自理能力 score（scoreType=selfCareAbility）：total→shzlnl, conclusion→依赖程度勾选 */
+    private Score buildSelfCareScore(String pid, Object total, String conclusion) {
+        Score s = new Score();
+        s.setPid(pid);
+        s.setScoreType(SELF_CARE_SCORE_TYPE);
+        s.setValid(true);
+        s.setTime(parseDate("2026-08-01T11:00:00"));
+        s.setEditTime(new Date());
+        s.setId("selfCare1");
+        s.setTotal(total);
+        s.setConclusion(conclusion);
+        return s;
+    }
+
+    /** 管道滑脱 score（scoreType=unPlannedCGZYYScore）：total→dght, conclusion→dght2 */
+    private Score buildUnPlannedScore(String pid, Object total, String conclusion) {
+        Score s = new Score();
+        s.setPid(pid);
+        s.setScoreType(UNPLANNED_SCORE_TYPE);
+        s.setValid(true);
+        s.setTime(parseDate("2026-08-01T11:00:00"));
+        s.setEditTime(new Date());
+        s.setId("unPlanned1");
+        s.setTotal(total);
+        s.setConclusion(conclusion);
+        return s;
+    }
+
+    /** 构建 buildCandidateValues 的 scoreMaps 入参：scoreType → (pid → score) */
+    private Map<String, Map<String, Score>> scoreMapOf(String scoreType, Score score) {
+        return Map.of(scoreType, Map.of("p1", score));
     }
 
     private Date parseDate(String dateTime) {

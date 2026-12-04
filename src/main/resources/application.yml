@@ -171,15 +171,15 @@ first-assessment-sync:
   overwrite-existing: true
   update-only-when-changed: true
   score-type: patientFallDangerLJRMYY
+  braden-score-type: bradenScore          # Braden 来源：score.scoreType=bradenScore（total→braden, conclusion→branden2）
+  self-care-score-type: selfCareAbility   # 自理能力来源：score.scoreType=selfCareAbility（total→shzlnl, conclusion→依赖勾选 shzlnl1~4）
+  un-planned-score-type: unPlannedCGZYYScore  # 管道滑脱来源：score.scoreType=unPlannedCGZYYScore（total→dght, conclusion→dght2）
   form-codes:
     - ruyuanhulipinggudan
     - zhuanruhulipinggudan
     - huanzhepifusunshangfengxianjiyufanggaozhishu
   bedside-codes:
     - param_tengTong_score
-    - param_yaChuang_score
-    - param_score_adl
-    - param_score_unPlannedCGZYY
     - param_nibp_s
     - param_nibp_d
     - param_T

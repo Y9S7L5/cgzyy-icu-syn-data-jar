@@ -263,11 +263,10 @@ public class FirstAdmissionAssessmentSyncService {
                     Map<String, Map<String, Bedside>> firstBedsideMap =
                             sourceSelector.selectFirstBedsidePerPidAndCode(bedsides, admissionTimes);
 
-                    // 按批次查询 score
-                    List<Score> scores = scoreRepository.findByPidInAndScoreTypeAndValidTrue(
-                            batchPids, properties.getScoreType());
-                    Map<String, Score> firstScoreMap =
-                            sourceSelector.selectFirstScorePerPid(scores, admissionTimes);
+                    // 按批次查询各 scoreType 的 score（[修改记录] 2026-12-04:
+                    // Braden/自理能力/管道滑脱 均从 score 取，跌倒/坠床沿用原 scoreType）
+                    Map<String, Map<String, Score>> firstScoreMaps =
+                            queryFirstScoresByType(batchPids, admissionTimes);
 
                     // 按批次查询 dFormData
                     List<DFormData> allForms = dFormDataRepository.findByPidInAndStatusAndFormCodeIn(
@@ -294,7 +293,7 @@ public class FirstAdmissionAssessmentSyncService {
                             totalForms.incrementAndGet();
                             try {
                                 Map<String, Object> candidateValues = sourceSelector.buildCandidateValues(
-                                        pid, firstBedsideMap, firstScoreMap, formCode);
+                                        pid, firstBedsideMap, firstScoreMaps, formCode);
 
                                 Optional<DFormData> existing = patientForms.stream()
                                         .filter(f -> formCode.equals(f.getFormCode()))
@@ -409,10 +408,9 @@ public class FirstAdmissionAssessmentSyncService {
             Map<String, Map<String, Bedside>> firstBedsideMap =
                     sourceSelector.selectFirstBedsidePerPidAndCode(bedsides, admissionTimes);
 
-            List<Score> scores = scoreRepository.findByPidInAndScoreTypeAndValidTrue(
-                    List.of(patientId), properties.getScoreType());
-            Map<String, Score> firstScoreMap =
-                    sourceSelector.selectFirstScorePerPid(scores, admissionTimes);
+            // 各 scoreType 的 score（[修改记录] 2026-12-04: Braden/自理能力/管道滑脱均从 score 取）
+            Map<String, Map<String, Score>> firstScoreMaps =
+                    queryFirstScoresByType(List.of(patientId), admissionTimes);
 
             // 3. 查询已有表单
             List<DFormData> patientForms = dFormDataRepository.findByPidInAndStatusAndFormCodeIn(
@@ -422,7 +420,7 @@ public class FirstAdmissionAssessmentSyncService {
             for (String formCode : getTargetFormCodes()) {
                 try {
                     Map<String, Object> candidateValues = sourceSelector.buildCandidateValues(
-                            patientId, firstBedsideMap, firstScoreMap, formCode);
+                            patientId, firstBedsideMap, firstScoreMaps, formCode);
 
                     Optional<DFormData> existing = patientForms.stream()
                             .filter(f -> formCode.equals(f.getFormCode()))
@@ -475,6 +473,31 @@ public class FirstAdmissionAssessmentSyncService {
         List<List<T>> result = new ArrayList<>();
         for (int i = 0; i < list.size(); i += size) {
             result.add(list.subList(i, Math.min(i + size, list.size())));
+        }
+        return result;
+    }
+
+    /**
+     * 查询各 scoreType 的入科后首条有效 score。
+     *
+     * <p>[修改记录] 2026-12-04: 跌倒/坠床、Braden、自理能力、管道滑脱 四路统一按 scoreType 查询，
+     * 首条口径由 {@code selectFirstScorePerPid} 统一保证（time→editTime→_id 升序取第一条）。</p>
+     *
+     * @return scoreType → (pid → 首条 score)
+     */
+    private Map<String, Map<String, Score>> queryFirstScoresByType(Collection<String> pids,
+                                                                   Map<String, Date> admissionTimes) {
+        Map<String, Map<String, Score>> result = new HashMap<>();
+        for (String scoreType : Arrays.asList(
+                properties.getScoreType(),
+                properties.getBradenScoreType(),
+                properties.getSelfCareScoreType(),
+                properties.getUnPlannedScoreType())) {
+            if (!StringUtils.hasText(scoreType)) {
+                continue;
+            }
+            List<Score> scores = scoreRepository.findByPidInAndScoreTypeAndValidTrue(pids, scoreType);
+            result.put(scoreType, sourceSelector.selectFirstScorePerPid(scores, admissionTimes));
         }
         return result;
     }

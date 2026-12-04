@@ -27,15 +27,10 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class FirstAssessmentSourceSelector {
 
-    // ── 评分字段：只同步数值分数（不含括号结论） ──────────────────────
-
-    /** bedside code → 表单字段（仅分数） */
-    private static final Map<String, String> SCORE_FIELD_MAPPING = new LinkedHashMap<>();
-    static {
-        SCORE_FIELD_MAPPING.put("param_yaChuang_score", "braden");   // Braden 压疮评分
-        SCORE_FIELD_MAPPING.put("param_score_adl",      "shzlnl");   // Barthel 日常生活活动（生活自理能力）
-        SCORE_FIELD_MAPPING.put("param_score_unPlannedCGZYY",     "dght");     // 管道滑脱评估
-    }
+    // ── 评分字段 ──────────────────────────────────────────────────
+    // [修改记录] 2026-12-04: braden/branden2、shzlnl/依赖勾选、dght/dght2
+    // 全部改为 score 来源（bradenScore/selfCareAbility/unPlannedCGZYYScore），
+    // bedside 评分映射 SCORE_FIELD_MAPPING 已移除。
 
     /** 匹配数字（整数、小数、负数） */
     private static final Pattern SCORE_PATTERN = Pattern.compile("[-+]?\\d+(?:\\.\\d+)?");
@@ -186,13 +181,14 @@ public class FirstAssessmentSourceSelector {
      *
      * @param pid        患者 ID
      * @param bedsideMap pid → code → 第一次有效 bedside
-     * @param scoreMap   pid → 第一次有效 score
+     * @param scoreMaps  scoreType → (pid → 第一次有效 score)。
+     *                   跌倒/坠床、bradenScore、selfCareAbility、unPlannedCGZYYScore 各一路
      * @param formCode   当前处理的表单编码（用于按 formCode 查找字段/选项编码）
      * @return 目标字段 → 候选值
      */
     public Map<String, Object> buildCandidateValues(String pid,
                                                      Map<String, Map<String, Bedside>> bedsideMap,
-                                                     Map<String, Score> scoreMap,
+                                                     Map<String, Map<String, Score>> scoreMaps,
                                                      String formCode) {
         log.info("[FirstAssessmentSync] buildCandidateValues pid={}, formCode={}", pid, formCode);
         Map<String, Object> candidates = new LinkedHashMap<>();
@@ -200,46 +196,38 @@ public class FirstAssessmentSourceSelector {
         // 获取当前 formCode 的选项配置
         FormOptionConfig optionConfig = getFormOptionConfig(formCode);
 
-        // 1a. bedside 映射：SCORE_FIELD_MAPPING（只取数值分数，不含括号结论）
         Map<String, Bedside> pidBedside = bedsideMap.getOrDefault(pid, Collections.emptyMap());
         log.info("[FirstAssessmentSync] pid={} bedside命中codes={}, 期望codes={}",
                 pid, pidBedside.keySet(), properties.getBedsideCodes());
 
+        // [修改记录] 2026-12-04: Braden/自理能力/管道滑脱 均改为 score 来源
+        Score bradenScore = firstScoreOf(scoreMaps, properties.getBradenScoreType(), pid);
+        Score selfCareScore = firstScoreOf(scoreMaps, properties.getSelfCareScoreType(), pid);
+        Score unPlannedScore = firstScoreOf(scoreMaps, properties.getUnPlannedScoreType(), pid);
+
         // 1a0. Braden 风险等级勾选表单（如皮肤损伤风险告知书）：
-        //      取值口径与 zhuanruhulipinggudan 的 braden 一致（param_yaChuang_score 首条 + 取数值），
+        //      取值口径与 zhuanruhulipinggudan 的 braden 一致（bradenScore 首条 total），
         //      但落库只写对应风险等级的勾选字段，不再写 braden/branden2 等评估单通用字段。
         if (optionConfig != null && optionConfig.hasBradenRiskConfig()) {
-            resolveAndPutBradenRiskOption(pidBedside, optionConfig, candidates);
+            resolveAndPutBradenRiskOption(bradenScore, optionConfig, candidates);
             log.info("[FirstAssessmentSync] pid={} formCode={} Braden风险勾选 candidates: {}",
                     pid, formCode, candidates.keySet());
             return candidates;
         }
 
-        for (Map.Entry<String, String> entry : SCORE_FIELD_MAPPING.entrySet()) {
-            Bedside source = pidBedside.get(entry.getKey());
-            if (source == null) continue;
+        // 1a0b. Braden 分数/结论（评估单的 braden/branden2）：
+        //       来源 score.scoreType=bradenScore，total→braden，conclusion→branden2
+        putBradenScoreAndConclusion(bradenScore, pid, candidates);
 
-            String score = extractScoreOnly(source.getStrVal());
-            if (score != null && !score.isEmpty()) {
-                candidates.put(entry.getValue(), score);
-            }
+        // 1a0c. 自理能力（shzlnl + 依赖程度勾选 shzlnl1~4）：
+        //       来源 score.scoreType=selfCareAbility，total→shzlnl，conclusion→依赖程度勾选
+        // [修改记录] 2026-12-04: 不再从 bedside.param_score_adl 取值
+        putSelfCareScoreAndDependency(selfCareScore, pid, formCode, optionConfig, candidates);
 
-            // param_yaChuang_score 特殊处理：截取括号内容赋值给 branden2
-            if ("param_yaChuang_score".equals(entry.getKey())) {
-                Optional<String> conclusion = extractParenthesizedConclusion(source.getStrVal());
-                if (conclusion.isPresent()) {
-                    candidates.put("branden2", conclusion.get());
-                }
-            }
-
-            // param_score_unPlannedCGZYY 特殊处理：截取括号内容赋值给 dght2
-            if ("param_score_unPlannedCGZYY".equals(entry.getKey())) {
-                Optional<String> conclusion = extractParenthesizedConclusion(source.getStrVal());
-                if (conclusion.isPresent()) {
-                    candidates.put("dght2", conclusion.get());
-                }
-            }
-        }
+        // 1a0d. 管道滑脱（dght + dght2）：
+        //       来源 score.scoreType=unPlannedCGZYYScore，total→dght，conclusion→dght2
+        // [修改记录] 2026-12-04: 不再从 bedside.param_score_unPlannedCGZYY 取值
+        putUnPlannedScoreAndConclusion(unPlannedScore, pid, candidates);
 
         // 1b. bedside 映射：BEDSIDE_CODE_MAPPING（ttpf 等，保留原有逻辑）
         for (Map.Entry<String, String[]> mapping : BEDSIDE_CODE_MAPPING.entrySet()) {
@@ -268,14 +256,8 @@ public class FirstAssessmentSourceSelector {
         // 1d. 意识状态：param_Yishi → yszt1(编码) + yszt8(不匹配时的原始值)
         resolveConsciousness(pidBedside, candidates);
 
-        // 1e. 生活自理能力：根据依赖程度写入选项编码（List<String>）
-        Bedside adlSource = pidBedside.get("param_score_adl");
-        if (adlSource != null && optionConfig != null) {
-            resolveAndPutDependencyOption(formCode, adlSource.getStrVal(), candidates);
-        }
-
         // 2. score 映射（跌倒/坠床）
-        Score score = scoreMap.get(pid);
+        Score score = firstScoreOf(scoreMaps, properties.getScoreType(), pid);
         if (score != null) {
             boolean isMorse = isMorseUsed(score);
 
@@ -377,6 +359,15 @@ public class FirstAssessmentSourceSelector {
     // ==================== 选项解析 ====================
 
     /**
+     * 从 scoreType 索引的 map 中取该患者的首条 score。
+     */
+    private Score firstScoreOf(Map<String, Map<String, Score>> scoreMaps, String scoreType, String pid) {
+        if (scoreMaps == null || scoreType == null) return null;
+        Map<String, Score> byPid = scoreMaps.get(scoreType);
+        return byPid != null ? byPid.get(pid) : null;
+    }
+
+    /**
      * Braden 风险等级 → 配置 key。
      *
      * <p>分档区间照抄表单印制的 Braden 评估量表分值：≥19 无风险 / 15-18 轻度危险 /
@@ -391,29 +382,58 @@ public class FirstAssessmentSourceSelector {
     }
 
     /**
-     * 根据 Braden 分值写入对应风险等级的勾选字段。
+     * Braden 分数/结论写入评估单字段（braden/branden2）。
      *
-     * <p>取值与 {@code zhuanruhulipinggudan} 的 braden 一致：param_yaChuang_score 首条有效数据，
-     * 用 {@link #extractScoreOnly} 取数值；再按分值区间定位风险等级，
-     * 从配置取该等级的字段编码和选项编码，写成 List&lt;String&gt;（与 lcpdf 一致）。</p>
+     * <p>来源 score.scoreType=bradenScore：total → braden（数值分数），
+     * conclusion → branden2（结论文本，如"高度危险"）。
+     * [修改记录] 2026-12-04: 不再从 bedside.param_yaChuang_score 的括号截取结论。</p>
      *
-     * @param pidBedside   该患者 code → 首条有效 bedside
-     * @param optionConfig 当前表单的选项配置（必须已配 bradenRisk）
-     * @param candidates   候选值 map，直接写入
+     * @param bradenScore 首条有效 Braden score，可为 null
+     * @param pid         患者 ID（仅日志）
+     * @param candidates  候选值 map，直接写入
      */
-    private void resolveAndPutBradenRiskOption(Map<String, Bedside> pidBedside,
-                                               FormOptionConfig optionConfig,
-                                               Map<String, Object> candidates) {
-        Bedside source = pidBedside.get("param_yaChuang_score");
-        if (source == null || !StringUtils.hasText(source.getStrVal())) {
-            log.debug("[FirstAssessmentSync] Braden 风险勾选跳过: param_yaChuang_score 无数据, bedside keys={}",
-                    pidBedside.keySet());
+    private void putBradenScoreAndConclusion(Score bradenScore, String pid,
+                                             Map<String, Object> candidates) {
+        if (bradenScore == null) {
+            log.debug("[FirstAssessmentSync] pid={} Braden 分数跳过: bradenScore 无数据", pid);
             return;
         }
 
-        String scoreText = extractScoreOnly(source.getStrVal());
+        String scoreText = normalizeScoreTotal(bradenScore.getTotal());
+        if (StringUtils.hasText(scoreText)) {
+            candidates.put("braden", scoreText);
+        } else {
+            log.warn("[FirstAssessmentSync] pid={} Braden total 无法解析，跳过 braden: {}",
+                    pid, bradenScore.getTotal());
+        }
+
+        if (StringUtils.hasText(bradenScore.getConclusion())) {
+            candidates.put("branden2", bradenScore.getConclusion().trim());
+        }
+    }
+
+    /**
+     * 根据 Braden 分值写入对应风险等级的勾选字段。
+     *
+     * <p>取值与 {@code zhuanruhulipinggudan} 的 braden 一致：bradenScore 首条 total，
+     * 按分值区间定位风险等级，从配置取该等级的字段编码和选项编码，
+     * 写成 List&lt;String&gt;（与 lcpdf 一致）。</p>
+     *
+     * @param bradenScore  首条有效 Braden score（scoreType=bradenScore），可为 null
+     * @param optionConfig 当前表单的选项配置（必须已配 bradenRisk）
+     * @param candidates   候选值 map，直接写入
+     */
+    private void resolveAndPutBradenRiskOption(Score bradenScore,
+                                               FormOptionConfig optionConfig,
+                                               Map<String, Object> candidates) {
+        if (bradenScore == null) {
+            log.debug("[FirstAssessmentSync] Braden 风险勾选跳过: bradenScore 无数据");
+            return;
+        }
+
+        String scoreText = normalizeScoreTotal(bradenScore.getTotal());
         if (!StringUtils.hasText(scoreText)) {
-            log.warn("[FirstAssessmentSync] Braden 分数无法解析，跳过风险勾选: {}", source.getStrVal());
+            log.warn("[FirstAssessmentSync] Braden 分数无法解析，跳过风险勾选: {}", bradenScore.getTotal());
             return;
         }
 
@@ -421,7 +441,7 @@ public class FirstAssessmentSourceSelector {
         try {
             score = Double.parseDouble(scoreText.trim());
         } catch (NumberFormatException e) {
-            log.warn("[FirstAssessmentSync] Braden 分数无法解析，跳过风险勾选: {}", source.getStrVal());
+            log.warn("[FirstAssessmentSync] Braden 分数无法解析，跳过风险勾选: {}", bradenScore.getTotal());
             return;
         }
 
@@ -439,26 +459,91 @@ public class FirstAssessmentSourceSelector {
     }
 
     /**
+     * 自理能力分数/依赖程度写入评估单字段（shzlnl + 依赖程度勾选 shzlnl1~4）。
+     *
+     * <p>来源 score.scoreType=selfCareAbility：total → shzlnl（数值分数），
+     * conclusion → 依赖程度勾选（无/轻度/中度/重度依赖 → shzlnl1~4）。
+     * [修改记录] 2026-12-04: 不再从 bedside.param_score_adl 的括号截取依赖程度。</p>
+     *
+     * @param selfCareScore 首条有效自理能力 score，可为 null
+     * @param pid           患者 ID（仅日志）
+     * @param formCode      表单编码（仅日志）
+     * @param optionConfig  当前表单的选项配置（为 null 时不写勾选）
+     * @param candidates    候选值 map，直接写入
+     */
+    private void putSelfCareScoreAndDependency(Score selfCareScore, String pid, String formCode,
+                                               FormOptionConfig optionConfig,
+                                               Map<String, Object> candidates) {
+        if (selfCareScore == null) {
+            log.debug("[FirstAssessmentSync] pid={} 自理能力跳过: selfCareAbility 无数据", pid);
+            return;
+        }
+
+        String scoreText = normalizeScoreTotal(selfCareScore.getTotal());
+        if (StringUtils.hasText(scoreText)) {
+            candidates.put("shzlnl", scoreText);
+        } else {
+            log.warn("[FirstAssessmentSync] pid={} 自理能力 total 无法解析，跳过 shzlnl: {}",
+                    pid, selfCareScore.getTotal());
+        }
+
+        if (optionConfig != null) {
+            resolveAndPutDependencyOption(formCode, selfCareScore.getConclusion(), candidates);
+        }
+    }
+
+    /**
+     * 管道滑脱分数/结论写入评估单字段（dght/dght2）。
+     *
+     * <p>来源 score.scoreType=unPlannedCGZYYScore：total → dght（数值分数），
+     * conclusion → dght2（结论文本，如"高危"）。
+     * [修改记录] 2026-12-04: 不再从 bedside.param_score_unPlannedCGZYY 的括号截取结论。</p>
+     *
+     * @param unPlannedScore 首条有效管道滑脱 score，可为 null
+     * @param pid            患者 ID（仅日志）
+     * @param candidates     候选值 map，直接写入
+     */
+    private void putUnPlannedScoreAndConclusion(Score unPlannedScore, String pid,
+                                                Map<String, Object> candidates) {
+        if (unPlannedScore == null) {
+            log.debug("[FirstAssessmentSync] pid={} 管道滑脱跳过: unPlannedCGZYYScore 无数据", pid);
+            return;
+        }
+
+        String scoreText = normalizeScoreTotal(unPlannedScore.getTotal());
+        if (StringUtils.hasText(scoreText)) {
+            candidates.put("dght", scoreText);
+        } else {
+            log.warn("[FirstAssessmentSync] pid={} 管道滑脱 total 无法解析，跳过 dght: {}",
+                    pid, unPlannedScore.getTotal());
+        }
+
+        if (StringUtils.hasText(unPlannedScore.getConclusion())) {
+            candidates.put("dght2", unPlannedScore.getConclusion().trim());
+        }
+    }
+
+    /**
      * 解析生活自理能力的依赖程度，写入配置的字段和选项编码。
      *
+     * <p>[修改记录] 2026-12-04: 入参从 bedside 原始值（"90（轻度依赖）"括号截取）
+     * 改为 selfCareAbility 的 conclusion 原文（如 "轻度依赖"），不再截括号。</p>
+     *
      * @param formCode    表单编码
-     * @param strVal      bedside 原始值，如 "90（轻度依赖）"
+     * @param chineseLabel 依赖程度中文标签，如 "无依赖"、"轻度依赖"、"中度依赖"、"重度依赖"
      * @param candidates  候选值 map
      */
-    private void resolveAndPutDependencyOption(String formCode, String strVal,
+    private void resolveAndPutDependencyOption(String formCode, String chineseLabel,
                                                 Map<String, Object> candidates) {
-        if (!StringUtils.hasText(strVal)) return;
+        if (!StringUtils.hasText(chineseLabel)) return;
 
-        Optional<String> conclusion = extractParenthesizedConclusion(strVal);
-        if (!conclusion.isPresent()) return;
-
-        String chineseLabel = conclusion.get().trim();
+        String label = chineseLabel.trim();
 
         // 根据中文标签确定目标字段和拼音编码值
-        Map.Entry<String, String> fieldAndValue = resolveDependencyFieldAndValue(chineseLabel);
+        Map.Entry<String, String> fieldAndValue = resolveDependencyFieldAndValue(label);
         if (fieldAndValue == null) {
             log.warn("[FirstAssessmentSync] formCode={} 依赖程度 '{}' 无法映射为目标字段，跳过",
-                    formCode, chineseLabel);
+                    formCode, label);
             return;
         }
 
