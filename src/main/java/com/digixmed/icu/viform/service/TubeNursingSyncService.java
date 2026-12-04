@@ -445,8 +445,10 @@ public class TubeNursingSyncService {
                 Date minuteTime = TimeUtils.truncateToMinute(rawTime);
 
                 // 使用 name 字段作为展示名称，而不是 type 字段
+                // [修改记录] 2026-11-26: 配置直接复用外层按 type 命中的 tubeView，
+                // 不再用 name 反查配置表（name≠type 时，如 盆腔引流管/--引流管，反查会 miss）
                 String tubeName = tubeExeDoc.getString("name");
-                String desc = buildDesc(tubeName, record, tubeViewMap);
+                String desc = buildDesc(tubeView, tubeName, record);
                 if (!StringUtils.hasText(desc)) {
                     continue;
                 }
@@ -632,9 +634,7 @@ public class TubeNursingSyncService {
      *
      * @return 描述文本；无任何有效字段时返回 null（调用方跳过该条）
      */
-    private String buildDesc(String tubeName, Document recordDoc,
-                             Map<String, ConfigTubeView> configMap) {
-        ConfigTubeView config = configMap.get(tubeName);
+    private String buildDesc(ConfigTubeView config, String tubeName, Document recordDoc) {
         if (config == null || config.getTubeRecordFieldConfigList() == null) {
             return null;
         }
@@ -660,7 +660,9 @@ public class TubeNursingSyncService {
             return null;
         }
 
-        return tubeName + "：" + fields;
+        // 展示名缺省时回退到 type（配置的 tubeType），避免拼出 "null：..."
+        String displayName = StringUtils.hasText(tubeName) ? tubeName : config.getTubeType();
+        return displayName + "：" + fields;
     }
 
     /**
