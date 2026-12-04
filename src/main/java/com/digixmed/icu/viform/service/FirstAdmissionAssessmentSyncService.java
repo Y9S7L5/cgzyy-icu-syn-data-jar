@@ -281,7 +281,9 @@ public class FirstAdmissionAssessmentSyncService {
                     // 遍历本批患者
                     Set<String> pidsToProcess = new LinkedHashSet<>(formsByPid.keySet());
                     pidsToProcess.addAll(firstBedsideMap.keySet());
-                    pidsToProcess.addAll(firstScoreMap.keySet());
+                    for (Map<String, Score> byPid : firstScoreMaps.values()) {
+                        pidsToProcess.addAll(byPid.keySet());
+                    }
 
                     for (String pid : pidsToProcess) {
                         Date admissionTime = admissionTimes.get(pid);
@@ -324,8 +326,9 @@ public class FirstAdmissionAssessmentSyncService {
                         }
                     }
 
+                    int totalScores = firstScoreMaps.values().stream().mapToInt(Map::size).sum();
                     log.info("[FirstAssessmentSync] 批次 {}/{} 完成, bedside={} score={} form={}",
-                            batchNo, totalBatches, bedsides.size(), scores.size(), allForms.size());
+                            batchNo, totalBatches, bedsides.size(), totalScores, allForms.size());
 
                 } catch (Exception e) {
                     log.error("[FirstAssessmentSync] 批次 {}/{} 异常", batchNo, totalBatches, e);
