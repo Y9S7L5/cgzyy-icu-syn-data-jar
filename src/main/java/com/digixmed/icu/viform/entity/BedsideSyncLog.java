@@ -17,7 +17,17 @@ import java.util.Date;
 @Data
 @Document("bedside_sync_log")
 @CompoundIndexes({
-        /* param 同步幂等：同一患者+code+时间点只同步一次 */
+        /*
+         * [修改记录] 2026-12-05: 升级为局部唯一索引（partial unique）——
+         * 只约束 result=SKIP 的文档（同一患者+code+时间点最多一条 SKIP），
+         * SUCCESS 按变动跟随设计允许同键多条（每次 upsert 都记），不受约束。
+         * 实际索引在库中手工创建（Spring Data 不支持注解表达 partialFilterExpression）：
+         *   db.bedside_sync_log.createIndex(
+         *     {pid:1, code:1, targetTimePoint:1},
+         *     {unique:true, partialFilterExpression:{result:'SKIP'}, name:'idx_param_dedup'})
+         * 注意：本注解仅文档性质（auto-index-creation 默认关闭），且不可标 unique=true——
+         * 若被自动创建为全量唯一索引，会撞上 SUCCESS 多条的设计。
+         */
         @CompoundIndex(name = "idx_param_dedup", def = "{'pid': 1, 'code': 1, 'targetTimePoint': 1}"),
         /* order 同步幂等：同一 sourceKey 只同步一次 */
         @CompoundIndex(name = "idx_source_key", def = "{'sourceKey': 1}", unique = true, sparse = true)

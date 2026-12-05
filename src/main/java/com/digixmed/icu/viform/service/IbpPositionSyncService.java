@@ -10,6 +10,7 @@ import com.digixmed.icu.viform.repository.smartcare.BedsideSyncLogRepository;
 import com.digixmed.icu.viform.repository.smartcare.PatientRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
@@ -310,11 +311,16 @@ public class IbpPositionSyncService {
         if (!skipLoggedKeys.add(minuteKey(pid, checkpoint))) {
             return;
         }
-        if (syncLogRepository.findByPidAndCodeAndTargetTimePoint(pid, CODE_TARGET, checkpoint).isPresent()) {
+        if (syncLogRepository.findFirstByPidAndCodeAndTargetTimePoint(pid, CODE_TARGET, checkpoint).isPresent()) {
             return;
         }
-        BedsideSyncLog log = buildLogByKey(pid, checkpoint, null, BedsideSyncLog.RESULT_SKIP, message);
-        syncLogRepository.save(log);
+        BedsideSyncLog skipLog = buildLogByKey(pid, checkpoint, null, BedsideSyncLog.RESULT_SKIP, message);
+        try {
+            syncLogRepository.save(skipLog);
+        } catch (DuplicateKeyException e) {
+            // 并发下另一线程已写入同键日志（唯一索引兜底），视为已记录
+            log.debug("[IbpPositionSync] 并发SKIP日志冲突，已存在 pid={}, checkpoint={}", pid, checkpoint);
+        }
     }
 
     private void saveFailLog(Patient patient, Date checkpoint, String errorMsg) {

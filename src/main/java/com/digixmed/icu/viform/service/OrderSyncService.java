@@ -128,7 +128,7 @@ public class OrderSyncService {
 
                 // 幂等检查
                 String sourceKey = buildSourceKey(order);
-                Optional<BedsideSyncLog> existingLog = syncLogRepository.findBySourceKey(sourceKey);
+                Optional<BedsideSyncLog> existingLog = syncLogRepository.findFirstBySourceKey(sourceKey);
                 if (existingLog.isPresent()) {
                     log.debug("[OrderSync] 已同步 sourceKey={}, 跳过", sourceKey);
                     skip++;

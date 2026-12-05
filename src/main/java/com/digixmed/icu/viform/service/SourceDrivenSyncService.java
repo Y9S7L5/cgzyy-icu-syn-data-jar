@@ -13,6 +13,7 @@ import com.digixmed.icu.viform.repository.smartcare.BedsideSyncLogRepository;
 import com.digixmed.icu.viform.repository.smartcare.PatientRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
@@ -401,9 +402,19 @@ public class SourceDrivenSyncService {
 
     private void saveSkipLog(Patient patient, String code, Date targetTime,
                              String message) {
-        BedsideSyncLog log = buildLog(BedsideSyncLog.TYPE_SOURCE, code, patient,
+        // [修改记录] 2026-12-05: 补上缺失的查重——此前无条件 save，是重复日志来源之一
+        if (syncLogRepository.findFirstByPidAndCodeAndTargetTimePoint(patient.getId(), code, targetTime).isPresent()) {
+            return;
+        }
+        BedsideSyncLog skipLog = buildLog(BedsideSyncLog.TYPE_SOURCE, code, patient,
                 null, targetTime, null, BedsideSyncLog.RESULT_SKIP, message);
-        syncLogRepository.save(log);
+        try {
+            syncLogRepository.save(skipLog);
+        } catch (DuplicateKeyException e) {
+            // 并发下另一线程已写入同键日志（唯一索引兜底），视为已记录
+            log.debug("[SourceSync] 并发SKIP日志冲突，已存在 pid={}, code={}, targetTime={}",
+                    patient.getId(), code, targetTime);
+        }
     }
 
     private void saveFailLog(Patient patient, String code, Date targetTime, String errorMsg) {
@@ -415,13 +426,18 @@ public class SourceDrivenSyncService {
 
     /** 门槛窗口外的 SKIP 日志：每个 (pid, 门槛code, 时点) 只记一条（扫描周期重跑不刷屏）。 */
     private void saveGateSkipLog(Patient patient, String gateCode, Date targetTime) {
-        if (syncLogRepository.findByPidAndCodeAndTargetTimePoint(patient.getId(), gateCode, targetTime).isPresent()) {
+        if (syncLogRepository.findFirstByPidAndCodeAndTargetTimePoint(patient.getId(), gateCode, targetTime).isPresent()) {
             return;
         }
-        BedsideSyncLog log = buildLog(BedsideSyncLog.TYPE_SOURCE, gateCode, patient,
+        BedsideSyncLog gateLog = buildLog(BedsideSyncLog.TYPE_SOURCE, gateCode, patient,
                 null, targetTime, null, BedsideSyncLog.RESULT_SKIP,
                 "不在 " + gateCode + " 开始~暂停 窗口内，跳过联动");
-        syncLogRepository.save(log);
+        try {
+            syncLogRepository.save(gateLog);
+        } catch (DuplicateKeyException e) {
+            log.debug("[SourceSync] 并发门槛SKIP日志冲突，已存在 pid={}, gateCode={}, targetTime={}",
+                    patient.getId(), gateCode, targetTime);
+        }
     }
 
     private BedsideSyncLog buildLog(String syncType, String code, Patient patient,
