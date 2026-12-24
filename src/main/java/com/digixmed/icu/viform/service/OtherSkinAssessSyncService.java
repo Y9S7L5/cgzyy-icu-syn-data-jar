@@ -55,6 +55,7 @@ public class OtherSkinAssessSyncService {
     private final AccountRepository accountRepository;
     private final TubeNursingSyncProperties properties;
     private final MongoTemplate smartCareMongoTemplate;
+    private final PatientExitStatusService exitStatusService;
 
     /** 防重入锁 */
     private final AtomicBoolean running = new AtomicBoolean(false);
@@ -235,6 +236,9 @@ public class OtherSkinAssessSyncService {
             return;
         }
 
+        // [需求] 2026-12-24: 退出状态限制——出院/转出/死亡 之后的记录不再同步
+        Map<String, Date> exitCutoffs = exitStatusService.findExitCutoffs(batchPids);
+
         // 2. 全量 history：明细时间去重键 + 分钟级 nurseRecordId 索引
         List<NurseRecordsHistory> allHistories = nurseRecordsHistoryRepository.findByPidIn(batchPids);
         Set<String> syncedTimeKeys = new HashSet<>();
@@ -284,6 +288,13 @@ public class OtherSkinAssessSyncService {
                 Date itemTime = getItemTime(item);
                 if (itemTime == null) {
                     skipped.incrementAndGet();
+                    continue;
+                }
+
+                // [需求] 2026-12-24: 退出状态限制——出院/转出/死亡 之后的记录不再同步
+                if (PatientExitStatusService.isAfterExit(itemTime, exitCutoffs.get(pid))) {
+                    skipped.incrementAndGet();
+                    log.debug("[OtherSkinSync] 晚于退出状态时间，跳过明细 pid={}, time={}", pid, itemTime);
                     continue;
                 }
 

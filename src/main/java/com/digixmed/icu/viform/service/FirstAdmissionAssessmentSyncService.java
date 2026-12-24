@@ -53,6 +53,7 @@ public class FirstAdmissionAssessmentSyncService {
     private final FirstAssessmentSourceSelector sourceSelector;
     private final DFormFieldValueComparator comparator;
     private final MongoTemplate smartCareMongoTemplate;
+    private final PatientExitStatusService exitStatusService;
 
     /** 防重入锁 */
     private final AtomicBoolean running = new AtomicBoolean(false);
@@ -257,9 +258,17 @@ public class FirstAdmissionAssessmentSyncService {
                 log.info("[FirstAssessmentSync] 批次 {}/{} 开始, 患者数={}", batchNo, totalBatches, batchPids.size());
 
                 try {
+                    // [需求] 2026-12-24: 退出状态限制——出院/转出/死亡 之后的源记录不再参与同步
+                    Map<String, Date> exitCutoffs = exitStatusService.findExitCutoffs(batchPids);
+
                     // 按批次查询 bedside
                     List<Bedside> bedsides = bedsideRepository.findByPidInAndCodeIn(
                             batchPids, properties.getBedsideCodes());
+                    if (!exitCutoffs.isEmpty()) {
+                        bedsides = bedsides.stream()
+                                .filter(b -> !PatientExitStatusService.isAfterExit(b.getTime(), exitCutoffs.get(b.getPid())))
+                                .collect(Collectors.toList());
+                    }
                     Map<String, Map<String, Bedside>> firstBedsideMap =
                             sourceSelector.selectFirstBedsidePerPidAndCode(bedsides, admissionTimes);
 
@@ -267,6 +276,12 @@ public class FirstAdmissionAssessmentSyncService {
                     // Braden/自理能力/管道滑脱 均从 score 取，跌倒/坠床沿用原 scoreType）
                     Map<String, Map<String, Score>> firstScoreMaps =
                             queryFirstScoresByType(batchPids, admissionTimes);
+                    if (!exitCutoffs.isEmpty()) {
+                        for (Map<String, Score> byPid : firstScoreMaps.values()) {
+                            byPid.values().removeIf(s -> PatientExitStatusService.isAfterExit(
+                                    s.getTime(), exitCutoffs.get(s.getPid())));
+                        }
+                    }
 
                     // 按批次查询 dFormData
                     List<DFormData> allForms = dFormDataRepository.findByPidInAndStatusAndFormCodeIn(
@@ -405,15 +420,29 @@ public class FirstAdmissionAssessmentSyncService {
 
             Map<String, Date> admissionTimes = Map.of(patientId, patient.getIcuAdmissionTime());
 
+            // [需求] 2026-12-24: 退出状态限制——出院/转出/死亡 之后的源记录不再参与同步
+            Map<String, Date> exitCutoffs = exitStatusService.findExitCutoffs(List.of(patientId));
+            Date exitCutoff = exitCutoffs.get(patientId);
+
             // 2. 查询 bedside 和 score 源数据
             List<Bedside> bedsides = bedsideRepository.findByPidInAndCodeIn(
                     List.of(patientId), properties.getBedsideCodes());
+            if (exitCutoff != null) {
+                bedsides = bedsides.stream()
+                        .filter(b -> !PatientExitStatusService.isAfterExit(b.getTime(), exitCutoff))
+                        .collect(Collectors.toList());
+            }
             Map<String, Map<String, Bedside>> firstBedsideMap =
                     sourceSelector.selectFirstBedsidePerPidAndCode(bedsides, admissionTimes);
 
             // 各 scoreType 的 score（[修改记录] 2026-12-04: Braden/自理能力/管道滑脱均从 score 取）
             Map<String, Map<String, Score>> firstScoreMaps =
                     queryFirstScoresByType(List.of(patientId), admissionTimes);
+            if (exitCutoff != null) {
+                for (Map<String, Score> byPid : firstScoreMaps.values()) {
+                    byPid.values().removeIf(s -> PatientExitStatusService.isAfterExit(s.getTime(), exitCutoff));
+                }
+            }
 
             // 3. 查询已有表单
             List<DFormData> patientForms = dFormDataRepository.findByPidInAndStatusAndFormCodeIn(

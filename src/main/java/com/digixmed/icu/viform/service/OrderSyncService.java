@@ -41,6 +41,7 @@ public class OrderSyncService {
     private final OrderRepository orderRepository;
     private final BedsideSyncLogRepository syncLogRepository;
     private final OrderSyncProperties orderSyncProperties;
+    private final PatientExitStatusService exitStatusService;
 
     /** DataCenter 库模板：若需要直接查 Order 可复用，此处通过 Repository 查询已经足够 */
     private final MongoTemplate smartCareMongoTemplate;
@@ -117,11 +118,23 @@ public class OrderSyncService {
         String targetCode = orderSyncProperties.getTargetCode();
         String editUser = orderSyncProperties.getEditUser();
 
+        // [需求] 2026-12-24: 退出状态限制——出院/转出/死亡 之后的医嘱不再同步
+        List<String> patientIds = patients.stream().map(Patient::getId).collect(Collectors.toList());
+        Map<String, Date> exitCutoffs = exitStatusService.findExitCutoffs(patientIds);
+
         for (Order order : matchedOrders) {
             try {
                 Patient patient = patientByMrn.get(order.getMrn());
                 if (patient == null) {
                     log.debug("[OrderSync] Order mrn={} 无对应在院患者，跳过", order.getMrn());
+                    skip++;
+                    continue;
+                }
+
+                // [需求] 2026-12-24: 医嘱时间晚于退出状态时间 → 跳过
+                if (PatientExitStatusService.isAfterExit(order.getOrderTime(), exitCutoffs.get(patient.getId()))) {
+                    log.debug("[OrderSync] 医嘱时间 {} 晚于退出状态时间，跳过 mrn={}, orderName={}",
+                            order.getOrderTime(), order.getMrn(), order.getOrderName());
                     skip++;
                     continue;
                 }

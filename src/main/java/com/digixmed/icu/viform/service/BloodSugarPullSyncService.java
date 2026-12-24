@@ -47,6 +47,7 @@ public class BloodSugarPullSyncService {
     private final AccountRepository accountRepository;
     private final KingbaseBloodSugarViewRepository kingbaseBloodSugarViewRepository;
     private final BloodSugarPullProperties properties;
+    private final PatientExitStatusService exitStatusService;
 
     private final AtomicBoolean running = new AtomicBoolean(false);
 
@@ -134,6 +135,10 @@ public class BloodSugarPullSyncService {
         }
 
         // 4. 行 → 预映射
+        // [需求] 2026-12-24: 退出状态限制——出院/转出/死亡 之后的血糖记录不再同步
+        List<String> patientIds = patients.stream().map(Patient::getId).collect(Collectors.toList());
+        Map<String, Date> exitCutoffs = exitStatusService.findExitCutoffs(patientIds);
+
         List<BloodSugar> candidates = new ArrayList<>();
         Map<String, String> examinerCache = new HashMap<>();
         for (BloodSugarViewDTO row : viewRows) {
@@ -143,6 +148,12 @@ public class BloodSugarPullSyncService {
                 if (result.unmatchedInhosNo <= 5) {
                     log.info("[BloodSugarPull] 未匹配住院号: inhosNo={}", row.getInhosNo());
                 }
+                continue;
+            }
+            if (PatientExitStatusService.isAfterExit(row.getRecordTime(), exitCutoffs.get(p.getId()))) {
+                result.invalidRows++;
+                log.debug("[BloodSugarPull] 晚于退出状态时间，跳过 pid={}, recordTime={}",
+                        p.getId(), row.getRecordTime());
                 continue;
             }
             if (!StringUtils.hasText(row.getValue())) {

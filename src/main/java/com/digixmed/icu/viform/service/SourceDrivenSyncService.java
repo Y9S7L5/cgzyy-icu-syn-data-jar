@@ -59,6 +59,7 @@ public class SourceDrivenSyncService {
     private final BedsideRepository bedsideRepository;
     private final BedsideSyncLogRepository syncLogRepository;
     private final SourceSyncProperties sourceSyncProperties;
+    private final PatientExitStatusService exitStatusService;
 
     /** SmartCare 主库模板 */
     private final MongoTemplate smartCareMongoTemplate;
@@ -198,6 +199,19 @@ public class SourceDrivenSyncService {
                 pids, codeList, windowStart);
         log.info("[SourceSync] 规则[{}] 批量拉取 bedside: {} 条 (窗口={})",
                 rule.getName(), allBedsides.size(), sourceSyncProperties.getLookbackMinutes() + "min");
+
+        // [需求] 2026-12-24: 退出状态限制——出院/转出/死亡 之后的源/触发/目标记录不再参与联动
+        Map<String, Date> exitCutoffs = exitStatusService.findExitCutoffs(pids);
+        if (!exitCutoffs.isEmpty()) {
+            int beforeSize = allBedsides.size();
+            allBedsides = allBedsides.stream()
+                    .filter(b -> !PatientExitStatusService.isAfterExit(b.getTime(), exitCutoffs.get(b.getPid())))
+                    .collect(Collectors.toList());
+            if (allBedsides.size() < beforeSize) {
+                log.info("[SourceSync] 规则[{}] 退出状态限制过滤 {} 条晚于截止时间的记录",
+                        rule.getName(), beforeSize - allBedsides.size());
+            }
+        }
 
         // 5. 建索引: pid → code → timeMs → Bedside（同 time 取 editTime 最新）
         Map<String, Map<String, Map<Long, Bedside>>> index = buildIndex(allBedsides);

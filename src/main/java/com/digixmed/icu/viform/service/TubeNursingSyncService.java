@@ -57,6 +57,7 @@ public class TubeNursingSyncService {
     private final AccountRepository accountRepository;
     private final TubeNursingSyncProperties properties;
     private final MongoTemplate smartCareMongoTemplate;
+    private final PatientExitStatusService exitStatusService;
 
     /** 防重入锁 */
     private final AtomicBoolean running = new AtomicBoolean(false);
@@ -251,13 +252,17 @@ public class TubeNursingSyncService {
                         tubeExeByPid.computeIfAbsent(pid, k -> new ArrayList<>()).add(doc);
                     }
 
+                    // [需求] 2026-12-24: 退出状态限制——出院/转出/死亡 之后的记录不再同步
+                    Map<String, Date> exitCutoffs = exitStatusService.findExitCutoffs(batchPids);
+
                     for (Map.Entry<String, List<Document>> entry : tubeExeByPid.entrySet()) {
                         String pid = entry.getKey();
                         List<Document> tubeExeDocs4Pid = entry.getValue();
                         String patientName = patientNameMap.getOrDefault(pid, "");
 
                         try {
-                            Map<String, MergeUnit> units = collectMergeUnits(pid, tubeExeDocs4Pid, configMap, syncStartTime);
+                            Map<String, MergeUnit> units = collectMergeUnits(pid, tubeExeDocs4Pid, configMap,
+                                    syncStartTime, exitCutoffs.get(pid));
                             persistMergeUnits(pid, patientName, units, historyMap, nurseRecordIdByMinute,
                                     syncedRecords, skippedRecords, updatedRecords, failedRecords);
                         } catch (Exception e) {
@@ -396,12 +401,14 @@ public class TubeNursingSyncService {
      * @param tubeExeDocs 该患者的 tubeExe 原始文档
      * @param tubeViewMap tubeType → 字段配置
      * @param syncStartTime 同步起始时间，只处理此时间之后的记录
+     * @param exitCutoff    退出状态截止时间（出院/转出/死亡 之后不同步，可为 null）
      * @return mergeKey → 合并单元
      */
     private Map<String, MergeUnit> collectMergeUnits(String pid,
                                                      List<Document> tubeExeDocs,
                                                      Map<String, ConfigTubeView> tubeViewMap,
-                                                     Date syncStartTime) {
+                                                     Date syncStartTime,
+                                                     Date exitCutoff) {
         Map<String, MergeUnit> units = new LinkedHashMap<>();
 
         for (Document tubeExeDoc : tubeExeDocs) {
@@ -439,6 +446,11 @@ public class TubeNursingSyncService {
 
                 // 过滤同步时间范围外的记录
                 if (rawTime.before(syncStartTime)) {
+                    continue;
+                }
+
+                // [需求] 2026-12-24: 退出状态限制——出院/转出/死亡 之后的记录不再同步
+                if (PatientExitStatusService.isAfterExit(rawTime, exitCutoff)) {
                     continue;
                 }
 

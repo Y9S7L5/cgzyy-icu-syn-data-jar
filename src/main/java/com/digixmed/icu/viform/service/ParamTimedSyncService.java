@@ -45,6 +45,7 @@ public class ParamTimedSyncService {
     private final BedsideRepository bedsideRepository;
     private final BedsideSyncLogRepository syncLogRepository;
     private final SyncGroupsProperties syncGroupsProperties;
+    private final PatientExitStatusService exitStatusService;
 
     /** SmartCare 库模板（直接 upsert） */
     private final MongoTemplate smartCareMongoTemplate;
@@ -109,10 +110,14 @@ public class ParamTimedSyncService {
                 patientIds, queryCodes, earliestAdmission);
         log.debug("[ParamSync] 命中 bedside 记录: {} 条 (起始时间={})", allBedsides.size(), earliestAdmission);
 
+        // [需求] 2026-12-24: 退出状态限制——出院/转出/死亡 之后的源记录不再参与同步
+        Map<String, Date> exitCutoffs = exitStatusService.findExitCutoffs(patientIds);
+
         // 按 pid → code → List<Bedside> 分组
         Map<String, Map<String, List<Bedside>>> bedsideTree = new HashMap<>();
         for (Bedside b : allBedsides) {
             if (!StringUtils.hasText(b.getPid()) || !StringUtils.hasText(b.getCode())) continue;
+            if (PatientExitStatusService.isAfterExit(b.getTime(), exitCutoffs.get(b.getPid()))) continue;
             bedsideTree.computeIfAbsent(b.getPid(), k -> new HashMap<>())
                     .computeIfAbsent(b.getCode(), k -> new ArrayList<>())
                     .add(b);
@@ -128,6 +133,14 @@ public class ParamTimedSyncService {
             // 目标时间点早于入科时间 → 跳过整个患者该时间点
             if (targetTime.before(patient.getIcuAdmissionTime())) {
                 log.debug("[ParamSync] pid={} 目标时间点 {} 早于 icuAdmissionTime，跳过所有code",
+                        patient.getId(), timeLabel);
+                skipCount += group.getCodes().size();
+                continue;
+            }
+
+            // [需求] 2026-12-24: 退出状态限制——目标时间点晚于 出院/转出/死亡 时间 → 跳过
+            if (PatientExitStatusService.isAfterExit(targetTime, exitCutoffs.get(patient.getId()))) {
+                log.debug("[ParamSync] pid={} 目标时间点 {} 晚于退出状态时间，跳过所有code",
                         patient.getId(), timeLabel);
                 skipCount += group.getCodes().size();
                 continue;

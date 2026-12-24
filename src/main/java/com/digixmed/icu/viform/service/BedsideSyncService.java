@@ -50,6 +50,7 @@ public class BedsideSyncService {
     private final NurseRecordsHistoryRepository nurseRecordsHistoryRepository;
     private final AccountRepository accountRepository;
     private final TubeNursingSyncProperties properties;
+    private final PatientExitStatusService exitStatusService;
 
     /** 呼吸机参数同步开关（默认关闭） */
     @Value("${ventilator-sync.enabled:false}")
@@ -369,6 +370,19 @@ public class BedsideSyncService {
         if (allRecords.isEmpty()) {
             log.info("[BedsideSync] 本批无 bedside 数据，跳过");
             return;
+        }
+
+        // [需求] 2026-12-24: 退出状态限制——出院/转出/死亡 之后的记录不再同步
+        Map<String, Date> exitCutoffs = exitStatusService.findExitCutoffs(batchPids);
+        if (!exitCutoffs.isEmpty()) {
+            int beforeSize = allRecords.size();
+            allRecords = allRecords.stream()
+                    .filter(r -> !PatientExitStatusService.isAfterExit(r.getTime(), exitCutoffs.get(r.getPid())))
+                    .collect(Collectors.toList());
+            if (allRecords.size() < beforeSize) {
+                log.info("[BedsideSync] 退出状态限制过滤 {} 条晚于截止时间的记录（涉及 {} 名患者）",
+                        beforeSize - allRecords.size(), exitCutoffs.size());
+            }
         }
 
         // 4. 账户

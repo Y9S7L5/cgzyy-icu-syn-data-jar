@@ -57,6 +57,7 @@ public class IbpPositionSyncService {
     private final BedsideSyncLogRepository syncLogRepository;
     private final IbpPositionSyncProperties properties;
     private final MongoTemplate smartCareMongoTemplate;
+    private final PatientExitStatusService exitStatusService;
 
     /** 防重入锁 */
     private final AtomicBoolean running = new AtomicBoolean(false);
@@ -142,11 +143,18 @@ public class IbpPositionSyncService {
             }
 
             // 5. 患者 × 检查点逐个处理
+            // [需求] 2026-12-24: 退出状态限制——出院/转出/死亡 之后的检查点不再同步
+            Map<String, Date> exitCutoffs = exitStatusService.findExitCutoffs(pids);
+
             for (Patient patient : patients) {
                 List<Bedside> records = recordsByPid.getOrDefault(patient.getId(), Collections.emptyList());
                 for (Date checkpoint : checkpoints) {
                     total++;
                     if (checkpoint.before(patient.getIcuAdmissionTime())) {
+                        skip++;
+                        continue;
+                    }
+                    if (PatientExitStatusService.isAfterExit(checkpoint, exitCutoffs.get(patient.getId()))) {
                         skip++;
                         continue;
                     }

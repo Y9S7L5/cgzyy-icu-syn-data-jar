@@ -13,6 +13,7 @@ import org.springframework.util.StringUtils;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Date;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -35,6 +36,7 @@ public class AdmittedPatientBedsideService {
     private final PatientRepository patientRepository;
     private final BedsideRepository bedsideRepository;
     private final BedsideCodeDispatcher dispatcher;
+    private final PatientExitStatusService exitStatusService;
 
     /**
      * 关注的 bedside code 列表（来自配置 syn.bedside-codes，逗号分隔）。
@@ -76,6 +78,9 @@ public class AdmittedPatientBedsideService {
                 .filter(b -> StringUtils.hasText(b.getPid()))
                 .collect(Collectors.groupingBy(Bedside::getPid));
 
+        // [需求] 2026-12-24: 退出状态限制——出院/转出/死亡 之后的记录不再同步
+        Map<String, Date> exitCutoffs = exitStatusService.findExitCutoffs(patientIds);
+
         int handled = 0;
         for (Map.Entry<String, List<Bedside>> entry : bedsidesByPid.entrySet()) {
             Patient patient = patientById.get(entry.getKey());
@@ -83,6 +88,11 @@ public class AdmittedPatientBedsideService {
                 continue;
             }
             for (Bedside bedside : entry.getValue()) {
+                if (PatientExitStatusService.isAfterExit(bedside.getTime(), exitCutoffs.get(entry.getKey()))) {
+                    log.debug("[SynData] 晚于退出状态时间，跳过 pid={}, code={}, time={}",
+                            entry.getKey(), bedside.getCode(), bedside.getTime());
+                    continue;
+                }
                 try {
                     dispatcher.dispatch(patient, bedside);
                     handled++;
