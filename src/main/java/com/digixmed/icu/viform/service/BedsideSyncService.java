@@ -752,12 +752,15 @@ public class BedsideSyncService {
     }
 
     /**
-     * 牙齿：单条记录直传。
+     * 牙齿：单条记录直传，加「牙齿：」前缀，如 牙齿：无异常。
+     *
+     * <p>[修改记录] 2026-12-28: 原直传值（如"无异常"）在合并后的护理记录里
+     * 无法区分归属，按需求统一加前缀。</p>
      */
     private String buildDescSingleValue(List<Bedside> records) {
         if (records.isEmpty()) return "";
         String val = records.get(0).getStrVal().trim();
-        return StringUtils.hasText(val) ? val : "";
+        return StringUtils.hasText(val) ? "牙齿：" + val : "";
     }
 
     /**
